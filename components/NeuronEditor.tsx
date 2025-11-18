@@ -6,7 +6,7 @@ import { useNeuralNetworkStore, ActivationFunction } from '../lib/store/useNeura
 import DropdownMenu, { DropdownMenuItem } from './DropdownMenu';
 import Button from './Button';
 import Input from './Input';
-import { ReLUIcon, SigmoidIcon, LinearIcon } from './ActivationIcons';
+import { ReLUIcon, SigmoidIcon, LinearIcon, BinaryStepIcon, TanhIcon, SoftmaxIcon, LeakyReluIcon } from './ActivationIcons';
 
 export default function NeuronEditor() {
   const { selectedNeuronId, neuronData, nodes, edges, updateNeuronData, clearNeuronConfig, freezeNeuronConfig, setHoveredNeuron } = useNeuralNetworkStore();
@@ -119,6 +119,10 @@ export default function NeuronEditor() {
                       neuron.activation === 'relu' ? <ReLUIcon className="w-4 h-4" /> :
                       neuron.activation === 'sigmoid' ? <SigmoidIcon className="w-4 h-4" /> :
                       neuron.activation === 'linear' ? <LinearIcon className="w-4 h-4" /> :
+                      neuron.activation === 'binaryStep' ? <BinaryStepIcon className="w-4 h-4" /> :
+                      neuron.activation === 'tanh' ? <TanhIcon className="w-4 h-4" /> :
+                      neuron.activation === 'softmax' ? <SoftmaxIcon className="w-4 h-4" /> :
+                      neuron.activation === 'leakyRelu' ? <LeakyReluIcon className="w-4 h-4" /> :
                       null
                     }
                   >
@@ -136,6 +140,19 @@ export default function NeuronEditor() {
                         <>
                           <div className="font-mono mb-1">f(x) = max(0, x)</div>
                           <div>Rectified Linear Unit. Outputs x if x &gt; 0, otherwise 0. Common default choice for hidden layers.</div>
+                        </>
+                      ),
+                    },
+                    {
+                      label: 'Leaky ReLU',
+                      onClick: () => handleActivationChange('leakyRelu'),
+                      active: neuron.activation === 'leakyRelu',
+                      showCheckmark: false,
+                      icon: <LeakyReluIcon className="w-4 h-4" />,
+                      description: (
+                        <>
+                          <div className="font-mono mb-1">f(x) = max(0.01x, x)</div>
+                          <div>Leaky version of ReLU. Allows small negative slope (0.01x) instead of flat 0. Helps prevent dead neurons.</div>
                         </>
                       ),
                     },
@@ -162,6 +179,45 @@ export default function NeuronEditor() {
                         <>
                           <div className="font-mono mb-1">f(x) = x</div>
                           <div>Identity function. Outputs the input unchanged. Useful for regression output layers.</div>
+                        </>
+                      ),
+                    },
+                    {
+                      label: 'Binary Step',
+                      onClick: () => handleActivationChange('binaryStep'),
+                      active: neuron.activation === 'binaryStep',
+                      showCheckmark: false,
+                      icon: <BinaryStepIcon className="w-4 h-4" />,
+                      description: (
+                        <>
+                          <div className="font-mono mb-1">f(x) = 0 if x &lt; 0, 1 if x ≥ 0</div>
+                          <div>Step function. Outputs 0 for negative inputs, 1 for non-negative inputs. Note: uses thresholded ReLU internally which works almost identically.</div>
+                        </>
+                      ),
+                    },
+                    {
+                      label: 'Tanh',
+                      onClick: () => handleActivationChange('tanh'),
+                      active: neuron.activation === 'tanh',
+                      showCheckmark: false,
+                      icon: <TanhIcon className="w-4 h-4" />,
+                      description: (
+                        <>
+                          <div className="font-mono mb-1">f(x) = tanh(x) = (eˣ - e⁻ˣ) / (eˣ + e⁻ˣ)</div>
+                          <div>Hyperbolic tangent. Squashes output to range (-1, 1). Zero-centered and often preferred over sigmoid.</div>
+                        </>
+                      ),
+                    },
+                    {
+                      label: 'Softmax',
+                      onClick: () => handleActivationChange('softmax'),
+                      active: neuron.activation === 'softmax',
+                      showCheckmark: false,
+                      icon: <SoftmaxIcon className="w-4 h-4" />,
+                      description: (
+                        <>
+                          <div className="font-mono mb-1">f(xᵢ) = eˣⁱ / Σⱼeˣʲ</div>
+                          <div>Converts logits to probabilities that sum to 1. Typically used in output layers for multi-class classification.</div>
                         </>
                       ),
                     },
