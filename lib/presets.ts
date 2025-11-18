@@ -16,7 +16,7 @@ export interface Preset {
     learningRate: number;
     batchSize: number;
     lossFunction: LossFunction;
-    optimizer: 'none' | 'adam';
+    optimizer: 'sgd' | 'adam';
   };
 }
 
@@ -31,7 +31,7 @@ export const presets: Preset[] = [
       learningRate: 0.01,
       batchSize: 4,
       lossFunction: 'meanSquaredError',
-      optimizer: 'none',
+      optimizer: 'sgd',
     },
     dataset: `1,3
 2,5
@@ -104,7 +104,7 @@ export const presets: Preset[] = [
       learningRate: 0.1,
       batchSize: 4,
       lossFunction: 'binaryCrossentropy',
-      optimizer: 'none',
+      optimizer: 'sgd',
     },
     dataset: `0,0,0
 0,1,0
@@ -209,7 +209,7 @@ export const presets: Preset[] = [
       learningRate: 0.5,
       batchSize: 2,
       lossFunction: 'binaryCrossentropy',
-      optimizer: 'none',
+      optimizer: 'sgd',
     },
     dataset: `0,0,0
 0,1,1
@@ -311,7 +311,7 @@ export const presets: Preset[] = [
       learningRate: 0.05,
       batchSize: 8,
       lossFunction: 'binaryCrossentropy',
-      optimizer: 'none',
+      optimizer: 'sgd',
     },
     dataset: `-2,-2,0
 -2,-1,0
@@ -456,7 +456,7 @@ export const presets: Preset[] = [
       learningRate: 0.01,
       batchSize: 8,
       lossFunction: 'meanSquaredError',
-      optimizer: 'none',
+      optimizer: 'sgd',
     },
     dataset: `-5,25
 -4,16
@@ -568,7 +568,7 @@ export const presets: Preset[] = [
       learningRate: 0.01,
       batchSize: 8,
       lossFunction: 'meanSquaredError',
-      optimizer: 'none',
+      optimizer: 'sgd',
     },
     dataset: `0,0
 0.5,0.4794
@@ -704,7 +704,7 @@ export const presets: Preset[] = [
       learningRate: 0.1,
       batchSize: 2,
       lossFunction: 'binaryCrossentropy',
-      optimizer: 'none',
+      optimizer: 'sgd',
     },
     dataset: `0,0,0
 0,1,1

@@ -87,6 +87,7 @@ function NetworkCanvasInner() {
     addEdge: addStoreEdge,
     selectNeuron,
     neuronData,
+    architectureChanged,
   } = useNeuralNetworkStore();
 
   // Tooltip state
@@ -303,7 +304,7 @@ function NetworkCanvasInner() {
 
   return (
     <div className="w-full h-full flex flex-col">
-      <div className="p-2 border-b bg-gray-50 flex gap-2 items-center justify-between">
+      <div className="p-2 border-b bg-gray-50 flex items-center justify-between">
         <div className="flex gap-2">
           <button
             onClick={() => handleAddNeuron('input')}
@@ -316,7 +317,7 @@ function NetworkCanvasInner() {
             onClick={() => handleAddNeuron('hidden')}
             className="px-3 py-2 bg-white border-2 border-purple-500 text-black text-sm font-medium hover:bg-purple-50 flex items-center gap-2"
           >
-            <MoreHorizontal className="w-4 h-4" />
+            <MoreHorizontal className="w-5 h-5" />
             Add Hidden
           </button>
           <button
@@ -327,11 +328,20 @@ function NetworkCanvasInner() {
             Add Output
           </button>
         </div>
-        {totalParameters > 0 && (
-          <div className="text-sm font-medium text-black">
-            {totalParameters.toLocaleString()} parameter{totalParameters !== 1 ? 's' : ''}
-          </div>
-        )}
+
+        <div className="flex items-center gap-4">
+          {architectureChanged && (
+            <div className="px-1 h-6 flex items-center bg-white border-2 border-red-500 text-xs text-black font-medium">
+              Model architecture changed. Retrain network to run predictions.
+            </div>
+          )}
+
+          {totalParameters > 0 && (
+            <div className="text-sm font-medium text-black">
+              {totalParameters.toLocaleString()} parameter{totalParameters !== 1 ? 's' : ''}
+            </div>
+          )}
+        </div>
       </div>
       <div className="flex-1 relative" onMouseMove={onMouseMove}>
       <ReactFlow

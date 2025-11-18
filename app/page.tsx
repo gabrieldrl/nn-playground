@@ -152,7 +152,7 @@ export default function Home() {
       {/* Header */}
       <header className="bg-white border-b shadow-sm">
         <div className="px-6 py-4 flex items-center justify-between">
-          <div>
+            <div>
             <h1 className="text-2xl font-bold text-black">Neural Network Playground</h1>
             <p className="text-sm text-gray-600 mt-1">Design, train, and test neural networks in your browser</p>
           </div>

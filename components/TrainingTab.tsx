@@ -20,6 +20,7 @@ export default function TrainingTab() {
     nodes,
     edges,
     neuronData,
+    savedModelWeights,
     parsedDataset,
     datasetSplit,
     datasetIndices,
@@ -41,6 +42,8 @@ export default function TrainingTab() {
     autoscrollLogs,
     setAutoscrollLogs,
     calculateDatasetIndices,
+    architectureChanged,
+    setArchitectureChanged,
   } = useNeuralNetworkStore();
   
   const [error, setError] = useState<string | null>(null);
@@ -82,7 +85,7 @@ export default function TrainingTab() {
     });
   };
   
-  const handleOptimizerChange = (optimizer: 'none' | 'adam') => {
+  const handleOptimizerChange = (optimizer: 'sgd' | 'adam') => {
     setTrainingConfig({
       ...trainingConfig,
       optimizer,
@@ -98,9 +101,20 @@ export default function TrainingTab() {
     setShouldStopTraining(true);
   };
   
-  const handleTrain = async () => {
+  const handleTrain = async (continueTraining = false) => {
     setError(null);
-    clearTrainingLogs();
+
+    if (!continueTraining) {
+      clearTrainingLogs();
+    } else {
+      // Add log entry for continuation
+      addTrainingLog({
+        epoch: currentEpoch,
+        loss: currentLoss,
+        message: '--- New Training Session (Continuing) ---'
+      });
+    }
+
     setShouldStopTraining(false); // Reset stop flag when starting new training
     
     // Validate network
@@ -130,26 +144,31 @@ export default function TrainingTab() {
     
     try {
       setIsTraining(true);
-      
+
+
       // Dispose old model if it exists
       const oldModel = useNeuralNetworkStore.getState().model;
       if (oldModel) {
         oldModel.dispose();
         setModel(null);
       }
-      
-      // Reset training state
-      useNeuralNetworkStore.getState().setCurrentEpoch(0);
-      useNeuralNetworkStore.getState().setCurrentLoss(0);
-      setTrainingProgress(0);
+
+      // Reset training state only if not continuing
+      if (!continueTraining) {
+        useNeuralNetworkStore.getState().setCurrentEpoch(0);
+        useNeuralNetworkStore.getState().setCurrentLoss(0);
+        setTrainingProgress(0);
+        setArchitectureChanged(false); // Clear architecture changed flag when starting training
+      }
       
       // Build fresh model from scratch
       const model = await buildModelFromGraph(nodes, edges, neuronData);
+
       setModel(model);
       
       // Sync fresh model weights to store (skips frozen values - they remain unchanged in store)
       await syncModelToStore(model);
-      
+
       // Restore frozen values in the model (reads from store and sets them in the model)
       // This ensures frozen weights/biases in the model match what's in the store
       await restoreFrozenValues(model);
@@ -200,35 +219,38 @@ export default function TrainingTab() {
         validationOutputs = split.validation.outputs;
         testInputs = split.test.inputs;
         testOutputs = split.test.outputs;
-        
-        addTrainingLog({ 
-          epoch: 0, 
-          loss: 0, 
-          message: `Dataset split: ${split.train.inputs.length} training, ${split.validation.inputs.length} validation, ${split.test.inputs.length} test samples` 
+
+
+        addTrainingLog({
+          epoch: 0,
+          loss: 0,
+          message: `Dataset split: ${split.train.inputs.length} training, ${split.validation.inputs.length} validation, ${split.test.inputs.length} test samples`
         });
       } else {
         // Use all data for training
         trainInputs = parsedDataset.inputs;
         trainOutputs = parsedDataset.outputs;
         
-        addTrainingLog({ 
-          epoch: 0, 
-          loss: 0, 
-          message: `Using all ${trainInputs.length} samples for training` 
+        addTrainingLog({
+          epoch: 0,
+          loss: 0,
+          message: `Using all ${trainInputs.length} samples for training`
         });
       }
       
       // Train model
+      const optimizerValue = trainingConfig.optimizer;
       await trainModel(
         model,
         trainInputs,
         trainOutputs,
-        { 
-          epochs: trainingConfig.epochs, 
-          learningRate: trainingConfig.learningRate, 
-          batchSize: trainingConfig.batchSize, 
+        {
+          epochs: trainingConfig.epochs,
+          learningRate: trainingConfig.learningRate,
+          batchSize: trainingConfig.batchSize,
           lossFunction: trainingConfig.lossFunction,
-          optimizer: trainingConfig.optimizer,
+          startEpoch: continueTraining ? currentEpoch : 0,
+          optimizer: optimizerValue,
           validationData: validationInputs.length > 0 ? {
             inputs: validationInputs,
             outputs: validationOutputs,
@@ -263,11 +285,22 @@ export default function TrainingTab() {
       
       // Get final loss from store (it's been updated by trainModel after evaluation)
       const finalState = useNeuralNetworkStore.getState();
-      addTrainingLog({ 
-        epoch: trainingConfig.epochs, 
-        loss: finalState.currentLoss, 
-        message: `Training completed - Final Loss (Eval): ${finalState.currentLoss.toFixed(6)}` 
+      const finalEpoch = continueTraining ? finalState.currentEpoch : trainingConfig.epochs;
+      addTrainingLog({
+        epoch: finalEpoch,
+        loss: finalState.currentLoss,
+        message: `Training completed - Final Loss (Eval): ${finalState.currentLoss.toFixed(6)}`
       });
+
+      // Save the trained model weights for persistence
+      if (model) {
+        await finalState.saveModelWeights(model);
+        addTrainingLog({
+          epoch: finalEpoch,
+          loss: finalState.currentLoss,
+          message: 'Model weights saved for persistence'
+        });
+      }
     } catch (err: any) {
       setError(err.message || 'Training failed');
       addTrainingLog({ epoch: currentEpoch, loss: currentLoss, message: `Error: ${err.message}` });
@@ -282,7 +315,15 @@ export default function TrainingTab() {
       setIsTraining(false);
     }
   };
-  
+
+  const handleFlushAndTrain = async () => {
+    // Clear saved model weights first
+    useNeuralNetworkStore.getState().clearSavedModelWeights();
+
+    // Then proceed with normal training (which will initialize with random weights)
+    await handleTrain();
+  };
+
   return (
     <div className="p-4 space-y-4">
       <div>
@@ -342,8 +383,8 @@ export default function TrainingTab() {
           items={[
             {
               label: 'SGD',
-              onClick: () => handleOptimizerChange('none'),
-              active: trainingConfig.optimizer === 'none',
+              onClick: () => handleOptimizerChange('sgd'),
+              active: trainingConfig.optimizer === 'sgd',
               showCheckmark: false,
               icon: <SGDIcon className="w-8 h-8" />,
               description: 'Uses Stochastic Gradient Descent (SGD) with a fixed learning rate.',
@@ -521,6 +562,29 @@ export default function TrainingTab() {
           >
             Stop Training
           </Button>
+        ) : savedModelWeights && savedModelWeights.length > 0 ? (
+          <div className="space-y-2">
+            <Button
+              onClick={() => handleTrain(true)}
+              disabled={!canTrain}
+              variant="blue"
+              textAlign="center"
+              fullWidth={true}
+              icon={<Bot className="w-4 h-4" />}
+            >
+              Continue Training
+            </Button>
+            <Button
+              onClick={handleFlushAndTrain}
+              disabled={!canTrain}
+              variant="purple"
+              textAlign="center"
+              fullWidth={true}
+              icon={<Bot className="w-4 h-4" />}
+            >
+              Flush Model & Train
+            </Button>
+          </div>
         ) : (
           <Button
             onClick={handleTrain}
@@ -598,11 +662,7 @@ export default function TrainingTab() {
                   </div>
                 ) : Math.abs(improvement) < 0.1 ? (
                   <div className="text-sm text-red-600 font-medium">
-                    ⚠️ Possible network error. This sometimes happens. Please retrain the network.
-                  </div>
-                ) : improvement > -70 ? (
-                  <div className="text-sm text-yellow-600 font-medium">
-                    ⚠️ Loss improved by less than -70%. The network may need more training epochs, a different learning rate, or a different architecture to learn effectively.
+                    ⚠️ Possible network error. Try chaning the learning rate. 
                   </div>
                 ) : null}
               </div>
