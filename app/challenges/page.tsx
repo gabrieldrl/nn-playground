@@ -43,8 +43,8 @@ export default function ChallengesPage() {
         testingDataRange: 'x ∈ [-10, 10]'
       },
       objectives: [
-        'Do not train the network.',
-        'Set the weight/s and bias/s manually to achieve 0.0 validation loss.',
+        'Do not train the network. (However, to run predictions you will still need to \'Train\' the network by freezing ALL weights and biases, then clicking train. You should NOT see a descrease in loss during this \'training\')',
+        'Set the weight/s and bias/s manually to achieve 0.0 validation loss (remember to freeze them before \'training\').',
         'Define a dataset and set to 100% validation to test network accuracy.'
       ] as string[],
       successCriteria: 'Achieve exactly 0.0 validation loss.'
@@ -59,8 +59,8 @@ export default function ChallengesPage() {
         testingDataRange: 'x ∈ [-8, 8]'
       },
       objectives: [
-        'Do not train the network.',
-        'Set the weight/s and bias/s manually to achieve 0.0 validation loss.',
+        'Do not train the network. (However, to run predictions you will still need to \'Train\' the network by freezing ALL weights and biases, then clicking train. You should NOT see a descrease in loss during this \'training\')',
+        'Set the weight/s and bias/s manually to achieve 0.0 validation loss (remember to freeze them before \'training\').',
         'Define a dataset and set to 100% validation to test network accuracy.'
       ] as string[],
       successCriteria: 'Achieve exactly 0.0 validation loss.'
