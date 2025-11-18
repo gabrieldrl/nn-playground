@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Settings, Trash2, Database, BookOpen, Compass, Activity, Play, Download, Upload } from 'lucide-react';
+import { Settings, Trash2, Database, BookOpen, Compass, Activity, Play, Download, Upload, Trophy } from 'lucide-react';
 import NetworkCanvas from '../components/NetworkCanvas';
 import NeuronEditor from '../components/NeuronEditor';
 import TrainingTab from '../components/TrainingTab';
@@ -188,6 +188,15 @@ export default function Home() {
               onClick={() => router.push('/presets')}
             >
               Presets
+            </Button>
+            <Button
+              icon={<Trophy className="w-4 h-4" />}
+              variant="green"
+              textAlign="center"
+              fullWidth={false}
+              onClick={() => router.push('/challenges')}
+            >
+              Challenges
             </Button>
             <DropdownMenu
               trigger={
