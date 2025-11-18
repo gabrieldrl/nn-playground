@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNeuralNetworkStore } from '../lib/store/useNeuralNetworkStore';
 import { buildModelFromGraph, validateNetwork } from '../lib/tensorflow/modelBuilder';
 import { trainModel, validateDataset } from '../lib/tensorflow/trainer';
-import { syncModelToStore, restoreFrozenValues } from '../lib/store/modelSync';
+import { syncModelToStore, restoreFrozenValues, restoreAllWeightsFromStore } from '../lib/store/modelSync';
 import { splitDataset } from '../lib/utils/datasetSplit';
 import * as tf from '@tensorflow/tfjs';
 import { Bot, MoreVertical, ChevronDown, ChevronUp, Square } from 'lucide-react';
@@ -49,6 +49,7 @@ export default function TrainingTab() {
   const [error, setError] = useState<string | null>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
   const [isTrainingStructureExpanded, setIsTrainingStructureExpanded] = useState(false);
+  const [randomizeWeightsBeforeTraining, setRandomizeWeightsBeforeTraining] = useState(false);
   
   // Auto-scroll to bottom when logs update and autoscroll is enabled
   useEffect(() => {
@@ -165,13 +166,31 @@ export default function TrainingTab() {
       const model = await buildModelFromGraph(nodes, edges, neuronData);
 
       setModel(model);
-      
-      // Sync fresh model weights to store (skips frozen values - they remain unchanged in store)
-      await syncModelToStore(model);
 
-      // Restore frozen values in the model (reads from store and sets them in the model)
-      // This ensures frozen weights/biases in the model match what's in the store
-      await restoreFrozenValues(model);
+      // If not randomizing weights, restore current weights from store
+      if (!randomizeWeightsBeforeTraining) {
+        console.log('Restoring weights from store...');
+        await restoreAllWeightsFromStore(model);
+        console.log('Weights restored successfully');
+        addTrainingLog({ epoch: 0, loss: 0, message: 'Restored current weights (no randomization)' });
+
+        // Skip syncModelToStore since weights are already synced from store to model
+        console.log('Skipping model-to-store sync since weights were just restored');
+
+        // Skip restoreFrozenValues since all weights (including frozen) were just restored
+        console.log('Skipping frozen values restoration since all weights were restored');
+      } else {
+        addTrainingLog({ epoch: 0, loss: 0, message: 'Model initialized with random weights' });
+
+        // Sync randomly initialized model weights to store
+        console.log('Syncing randomly initialized model to store...');
+        await syncModelToStore(model);
+        console.log('Model synced to store successfully');
+
+        // Restore frozen values in the model (reads from store and sets them in the model)
+        // This ensures frozen weights/biases in the model match what's in the store
+        await restoreFrozenValues(model);
+      }
       
       addTrainingLog({ epoch: 0, loss: 0, message: 'Model built successfully' });
       
@@ -550,7 +569,16 @@ export default function TrainingTab() {
           {error}
         </div>
       )}
-      
+
+      {/* Randomize Weights Toggle */}
+      <div className="flex items-center justify-end">
+        <Checkbox
+          checked={randomizeWeightsBeforeTraining}
+          onChange={setRandomizeWeightsBeforeTraining}
+          label="Randomise weights before training"
+        />
+      </div>
+
       <div className="relative">
         {isTraining ? (
           <Button

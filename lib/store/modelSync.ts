@@ -254,6 +254,155 @@ export async function syncStoreToModel(model: tf.Sequential) {
 }
 
 /**
+ * Restores all current weights and biases from store to TensorFlow model
+ * Used when we want to preserve current weights instead of random initialization
+ */
+export async function restoreAllWeightsFromStore(model: tf.Sequential) {
+  const store = useNeuralNetworkStore.getState();
+  const layers = model.layers;
+  const nodes = store.nodes;
+  const neuronData = store.neuronData;
+
+  // Check if model is disposed (if available)
+  if ((model as any).isDisposed) {
+    console.error('Model is already disposed in restoreAllWeightsFromStore');
+    return;
+  }
+
+  // Build layer structure (same logic as syncModelToStore)
+  const inputNodes = nodes.filter((n: any) => (n.data as any).type === 'input');
+  const connectionMap = new Map<string, Set<string>>();
+  store.edges.forEach(edge => {
+    if (!connectionMap.has(edge.source)) {
+      connectionMap.set(edge.source, new Set());
+    }
+    connectionMap.get(edge.source)!.add(edge.target);
+  });
+
+  const reverseAdjacencyMap = new Map<string, string[]>();
+  store.edges.forEach(edge => {
+    if (!reverseAdjacencyMap.has(edge.target)) {
+      reverseAdjacencyMap.set(edge.target, []);
+    }
+    reverseAdjacencyMap.get(edge.target)!.push(edge.source);
+  });
+
+  const layerStructure: string[][] = [];
+  layerStructure.push(inputNodes.map(n => n.id));
+  const processed = new Set<string>(inputNodes.map(n => n.id));
+  let currentLayer = [...inputNodes.map(n => n.id)];
+
+  while (currentLayer.length > 0) {
+    const nextLayer: string[] = [];
+    currentLayer.forEach(nodeId => {
+      const targets = connectionMap.get(nodeId) || new Set();
+      targets.forEach(targetId => {
+        if (!processed.has(targetId)) {
+          const inputs = reverseAdjacencyMap.get(targetId) || [];
+          if (inputs.every(inputId => processed.has(inputId))) {
+            nextLayer.push(targetId);
+            processed.add(targetId);
+          }
+        }
+      });
+    });
+    if (nextLayer.length > 0) {
+      layerStructure.push(nextLayer);
+    }
+    currentLayer = nextLayer;
+  }
+
+  // Process each layer (same as syncModelToStore)
+  for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+    const layer = layers[layerIndex];
+    const weights = layer.getWeights();
+    if (weights.length >= 2) {
+      // This is a dense layer with weights and biases
+      // layerIndex 0 = input->first hidden, layerIndex 1 = first hidden->second hidden, etc.
+      const layerNeurons = layerStructure[layerIndex + 1]; // Skip input layer, same as original logic
+      if (!layerNeurons) continue;
+      const weightTensor = weights[0]; // Shape: [inputSize, outputSize]
+      const biasTensor = weights[1]; // Shape: [outputSize]
+
+      // Get current values
+      const weightValues = await weightTensor.array();
+      const biasValues = await biasTensor.array();
+      const weightArray = weightValues as number[][];
+      const biasArray = biasValues as number[];
+
+      let needsWeightUpdate = false;
+      let needsBiasUpdate = false;
+      const newWeightArray = weightArray.map(row => [...row]);
+      const newBiasArray = [...biasArray];
+
+      // Sync weights from store
+      layerNeurons.forEach((neuronId, neuronIndex) => {
+        const neuron = neuronData[neuronId];
+        if (neuron) {
+          // Sync bias
+          if (neuron.bias !== newBiasArray[neuronIndex]) {
+            newBiasArray[neuronIndex] = neuron.bias;
+            needsBiasUpdate = true;
+          }
+
+          // Sync weights
+          const inputNeurons = reverseAdjacencyMap.get(neuronId) || [];
+          inputNeurons.forEach((inputId, inputIndex) => {
+            const weight = neuron.weights[inputId];
+            if (weight !== undefined && weight !== newWeightArray[inputIndex][neuronIndex]) {
+              newWeightArray[inputIndex][neuronIndex] = weight;
+              needsWeightUpdate = true;
+            }
+          });
+        }
+      });
+
+      // Apply updates
+      if (needsWeightUpdate || needsBiasUpdate) {
+        let weightTensorToUse = weightTensor;
+        let biasTensorToUse = biasTensor;
+
+        if (needsWeightUpdate) {
+          weightTensorToUse = tf.tensor2d(newWeightArray);
+        }
+
+        if (needsBiasUpdate) {
+          biasTensorToUse = tf.tensor(newBiasArray);
+        }
+
+        try {
+          layer.setWeights([weightTensorToUse, biasTensorToUse]);
+        } catch (error) {
+          console.error('Error setting weights for layer', layerIndex, error);
+          // Clean up tensors on error
+          if (needsWeightUpdate) {
+            weightTensor.dispose();
+          }
+          if (needsBiasUpdate) {
+            biasTensor.dispose();
+          }
+          throw error;
+        }
+
+        // Dispose new tensors if we created them
+        if (needsWeightUpdate) {
+          weightTensor.dispose(); // Dispose original weight tensor
+          // Don't dispose weightTensorToUse as it's now owned by the layer
+        }
+        if (needsBiasUpdate) {
+          biasTensor.dispose(); // Dispose original bias tensor
+          // Don't dispose biasTensorToUse as it's now owned by the layer
+        }
+      } else {
+        // No updates needed, dispose the original tensors
+        weightTensor.dispose();
+        biasTensor.dispose();
+      }
+    }
+  }
+}
+
+/**
  * Restores frozen weights and biases to the TensorFlow model
  * This prevents frozen values from being updated during training
  */
