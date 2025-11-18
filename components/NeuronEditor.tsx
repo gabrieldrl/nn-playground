@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { Settings, X, Lock, Trash2, ArrowDown, ArrowUp, MoreHorizontal } from 'lucide-react';
+import React, { useState } from 'react';
+import { Settings, X, Lock, Trash2, ArrowDown, ArrowUp, MoreHorizontal, ChevronUp, ChevronDown } from 'lucide-react';
 import { useNeuralNetworkStore, ActivationFunction } from '../lib/store/useNeuralNetworkStore';
 import DropdownMenu, { DropdownMenuItem } from './DropdownMenu';
 import Button from './Button';
@@ -10,7 +10,8 @@ import { ReLUIcon, SigmoidIcon, LinearIcon, BinaryStepIcon, TanhIcon, SoftmaxIco
 
 export default function NeuronEditor() {
   const { selectedNeuronId, neuronData, nodes, edges, updateNeuronData, clearNeuronConfig, freezeNeuronConfig, setHoveredNeuron } = useNeuralNetworkStore();
-  
+  const [isMathematicalFlowExpanded, setIsMathematicalFlowExpanded] = useState(false);
+
   if (!selectedNeuronId || !neuronData[selectedNeuronId]) {
     return (
       <div className="p-4 text-black text-center">
@@ -18,7 +19,7 @@ export default function NeuronEditor() {
       </div>
     );
   }
-  
+
   const neuron = neuronData[selectedNeuronId];
   const node = nodes.find(n => n.id === selectedNeuronId);
   const neuronType = (node?.data as any)?.type || neuron.type;
@@ -104,6 +105,169 @@ export default function NeuronEditor() {
         </div>
       </div>
       
+      {/* Mathematical Visualization */}
+      {!isInputNeuron && (
+        <div className="border-2 border-gray-500 bg-white">
+          <button
+            onClick={() => setIsMathematicalFlowExpanded(!isMathematicalFlowExpanded)}
+            className="w-full px-4 py-3 flex items-center justify-between text-sm font-medium text-black hover:bg-gray-50"
+          >
+            <span>The Maths</span>
+            {isMathematicalFlowExpanded ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </button>
+
+          {isMathematicalFlowExpanded && (
+            <div className="px-4 pb-4 space-y-6">
+
+          {/* Stage 1: Linear Combination */}
+          <div className="mb-6">
+            <h4 className="text-sm font-medium mb-3 text-black">Linear Combination</h4>
+            <div>
+              <div className="flex items-center gap-2 mb-2">
+                <span className="font-mono text-lg text-black">y =</span>
+                {(() => {
+                  // Get incoming edges and sort by source ID for consistent display
+                  const incomingEdges = edges
+                    .filter(e => e.target === selectedNeuronId)
+                    .sort((a, b) => a.source.localeCompare(b.source));
+
+                  // Get all weight values for logarithmic scaling
+                  const allWeights = Object.values(neuron.weights);
+                  const weightMagnitudes = allWeights.map(w => Math.abs(w)).filter(w => w > 0);
+                  const maxWeightMagnitude = weightMagnitudes.length > 0 ? Math.max(...weightMagnitudes) : 1;
+
+                  return incomingEdges.map((edge, index) => {
+                    const sourceNeuronId = edge.source;
+                    const weight = neuron.weights[sourceNeuronId] ?? 0;
+                    const weightMagnitude = Math.abs(weight);
+
+                    // Find source neuron node
+                    const sourceNode = nodes.find(n => n.id === sourceNeuronId);
+                    const sourceType = (sourceNode?.data as any)?.type || 'hidden';
+
+                    // Get color based on source neuron type
+                    const getTypeColor = (type: string) => {
+                      switch (type) {
+                        case 'input':
+                          return 'text-blue-600';
+                        case 'hidden':
+                          return 'text-purple-600';
+                        case 'output':
+                          return 'text-green-600';
+                        default:
+                          return 'text-gray-600';
+                      }
+                    };
+
+                    // Get border color based on source neuron type
+                    const getBorderColor = (type: string) => {
+                      switch (type) {
+                        case 'input':
+                          return 'border-blue-600';
+                        case 'hidden':
+                          return 'border-purple-600';
+                        case 'output':
+                          return 'border-green-600';
+                        default:
+                          return 'border-gray-600';
+                      }
+                    };
+
+                    // Calculate logarithmic border thickness for weight visualization
+                    // Use log scale to handle wide range of weight values
+                    const logScale = weightMagnitude > 0 ? Math.log(weightMagnitude + 1) / Math.log(maxWeightMagnitude + 1) : 0;
+                    const borderWidth = Math.max(1, Math.min(4, 1 + (logScale * 3))); // 1px to 4px
+
+                    return (
+                      <React.Fragment key={sourceNeuronId}>
+                        {index > 0 && <span className="text-black">+</span>}
+                        <div className="flex items-center gap-1">
+                          {/* Weight visualization as square div */}
+                          <div
+                            className="inline-flex items-center justify-center border-2 border-black bg-white text-xs font-mono p-1"
+                            style={{
+                              width: '24px',
+                              height: '24px',
+                              borderWidth: `${borderWidth}px`,
+                              borderColor: '#000' // Always black - magnitude shown by thickness
+                            }}
+                            title={`Weight: ${weight.toFixed(6)}`}
+                          >
+                            w
+                          </div>
+                          {/* Dot product symbol */}
+                          <span className="text-black font-mono text-2xl font-bold mx-0">·</span>
+                          {/* Colored x variable with outline */}
+                          <div
+                            className={`inline-flex items-center justify-center font-mono text-sm border-2 ${getBorderColor(sourceType)} bg-white px-1 py-0.5 cursor-pointer hover:bg-gray-50`}
+                            onMouseEnter={() => setHoveredNeuron(sourceNeuronId)}
+                            onMouseLeave={() => setHoveredNeuron(null)}
+                          >
+                            x<sub className="text-xs">{sourceNeuronId.slice(-4)}</sub>
+                          </div>
+                        </div>
+                      </React.Fragment>
+                    );
+                  });
+                })()}
+                <span className="text-black">+</span>
+                <div
+                  className="inline-flex items-center justify-center font-mono text-sm border-2 border-gray-600 bg-white px-1 py-0.5"
+                  style={{
+                    width: '24px',
+                    height: '24px'
+                  }}
+                >
+                  b
+                </div>
+              </div>
+              <div className="text-xs text-gray-600">
+                Each x variable is colored by the neuron type feeding this neuron.
+                Weight magnitude is visualized as border thickness.
+              </div>
+            </div>
+          </div>
+
+          {/* Stage 2: Activation Function */}
+          <div>
+            <h4 className="text-sm font-medium mb-3 text-black">Activation Function</h4>
+            <div>
+              <div className="font-mono text-lg text-black mb-2">
+                y = {(() => {
+                  switch (neuron.activation) {
+                    case 'relu':
+                      return 'max(0, y)';
+                    case 'leakyRelu':
+                      return 'max(0.01y, y)';
+                    case 'sigmoid':
+                      return '1 / (1 + e⁻ʸ)';
+                    case 'linear':
+                      return 'y';
+                    case 'binaryStep':
+                      return '0 if y < 0, 1 if y ≥ 0';
+                    case 'tanh':
+                      return 'tanh(y) = (eʸ - e⁻ʸ) / (eʸ + e⁻ʸ)';
+                    case 'softmax':
+                      return 'eʸⁱ / Σⱼeʸʲ';
+                    default:
+                      return 'f(y)';
+                  }
+                })()}
+              </div>
+              <div className="text-xs text-gray-600">
+                The activation function transforms the linear combination output y into the final neuron output.
+              </div>
+            </div>
+          </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {!isInputNeuron && (
         <>
           <div>
