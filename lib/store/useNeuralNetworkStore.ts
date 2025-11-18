@@ -36,7 +36,7 @@ function calculateIndices(
   };
 }
 
-export type ActivationFunction = 'relu' | 'sigmoid' | 'linear';
+export type ActivationFunction = 'relu' | 'sigmoid' | 'linear' | 'binaryStep' | 'tanh' | 'softmax' | 'leakyRelu';
 export type NeuronType = 'input' | 'hidden' | 'output';
 
 export interface NeuronData {
@@ -75,6 +75,16 @@ interface NeuralNetworkStore {
   
   // TensorFlow.js model
   model: tf.Sequential | null;
+
+  // Architecture change tracking
+  architectureChanged: boolean;
+
+  // Persisted model weights (serialized for localStorage)
+  savedModelWeights: Array<{
+    layerIndex: number;
+    weights: number[][];
+    biases: number[];
+  }> | null;
   
   // Training state
   isTraining: boolean;
@@ -106,11 +116,32 @@ interface NeuralNetworkStore {
     learningRate: number;
     batchSize: number;
     lossFunction: LossFunction;
-    optimizer: 'none' | 'adam';
+    optimizer: 'sgd' | 'adam';
   };
   
   // UI preferences
   autoscrollLogs: boolean;
+  
+  // Inference history
+  inferenceHistory: Array<{
+    id: string;
+    type: 'prediction' | 'testEvaluation';
+    timestamp: number;
+  } & ({
+    type: 'prediction';
+    inputs: number[];
+    outputs: number[];
+    expectedOutputs?: number[];
+    loss?: number;
+    lossFunction: 'mse' | 'squaredError' | 'mae';
+  } | {
+    type: 'testEvaluation';
+    averageLoss: number;
+    sampleCount: number;
+    lossFunction: 'mse' | 'squaredError' | 'mae';
+    individualLosses?: number[];
+  })>;
+  inferenceLossFunction: 'mse' | 'squaredError' | 'mae';
   
   // Actions
   setNodes: (nodes: Node[]) => void;
@@ -123,6 +154,7 @@ interface NeuralNetworkStore {
   clearNeuronConfig: (neuronId: string, what: 'bias' | 'weights' | 'all') => void;
   freezeNeuronConfig: (neuronId: string, what: 'bias' | 'weights' | 'all') => void;
   setModel: (model: tf.Sequential | null) => void;
+  setArchitectureChanged: (changed: boolean) => void;
       setIsTraining: (isTraining: boolean) => void;
       setShouldStopTraining: (shouldStop: boolean) => void;
       addTrainingLog: (log: TrainingLog) => void;
@@ -138,11 +170,17 @@ interface NeuralNetworkStore {
   setUseDatasetSplit: (useDatasetSplit: boolean) => void;
   calculateDatasetIndices: () => void;
   shuffleDataset: () => void;
-  setTrainingConfig: (config: { epochs: number; learningRate: number; batchSize: number; lossFunction: LossFunction; optimizer: 'none' | 'adam' }) => void;
+  setTrainingConfig: (config: { epochs: number; learningRate: number; batchSize: number; lossFunction: LossFunction; optimizer: 'sgd' | 'adam' }) => void;
   setAutoscrollLogs: (autoscroll: boolean) => void;
+  addInferenceHistory: (entry: { type: 'prediction'; inputs: number[]; outputs: number[]; expectedOutputs?: number[]; loss?: number; lossFunction: 'mse' | 'squaredError' | 'mae' } | { type: 'testEvaluation'; averageLoss: number; sampleCount: number; lossFunction: 'mse' | 'squaredError' | 'mae'; individualLosses?: number[] }) => void;
+  clearInferenceHistory: () => void;
+  setInferenceLossFunction: (lossFunction: 'mse' | 'squaredError' | 'mae') => void;
   reset: () => void;
   clearNeurons: () => void;
   clearWeightsAndBiases: () => void;
+  saveModelWeights: (model: tf.Sequential) => void;
+  loadModelWeights: (model: tf.Sequential) => Promise<boolean>;
+  clearSavedModelWeights: () => void;
   clearDataset: () => void;
 }
 
@@ -156,6 +194,8 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
       hoveredNeuronId: null,
       neuronData: {},
       model: null,
+      architectureChanged: false,
+      savedModelWeights: null,
       isTraining: false,
       shouldStopTraining: false,
       trainingLogs: [],
@@ -177,9 +217,11 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         learningRate: 0.01,
         batchSize: 12,
         lossFunction: 'meanSquaredError',
-        optimizer: 'none',
+        optimizer: 'sgd',
       },
       autoscrollLogs: true,
+      inferenceHistory: [],
+      inferenceLossFunction: 'mse',
       
   // Actions
   setNodes: (nodes) => set({ nodes }),
@@ -233,6 +275,9 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
             },
           },
         },
+        model: null, // Invalidate model when structure changes
+        architectureChanged: true, // Mark that architecture has changed
+        savedModelWeights: null, // Clear saved weights when structure changes
       })),
       addEdge: (edge) => set((state) => {
         const newEdges = [...state.edges, edge];
@@ -261,7 +306,13 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
             frozen: currentNeuron.frozen || { bias: false, weights: false },
           };
         }
-        return { edges: newEdges, neuronData };
+        return {
+          edges: newEdges,
+          neuronData,
+          model: null, // Invalidate model when structure changes
+        architectureChanged: true, // Mark that architecture has changed
+          savedModelWeights: null, // Clear saved weights when structure changes
+        };
       }),
       selectNeuron: (neuronId) => set({ selectedNeuronId: neuronId }),
       setHoveredNeuron: (neuronId) => set({ hoveredNeuronId: neuronId }),
@@ -332,6 +383,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         };
       }),
       setModel: (model) => set({ model }),
+      setArchitectureChanged: (changed) => set({ architectureChanged: changed }),
       setIsTraining: (isTraining) => set({ isTraining, shouldStopTraining: false }), // Reset stop flag when starting/stopping
       setShouldStopTraining: (shouldStop) => set({ shouldStopTraining: shouldStop }),
       addTrainingLog: (log) => set((state) => ({
@@ -447,6 +499,15 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
       }),
       setTrainingConfig: (config) => set({ trainingConfig: config }),
       setAutoscrollLogs: (autoscroll) => set({ autoscrollLogs: autoscroll }),
+      addInferenceHistory: (entry) => set((state) => ({
+        inferenceHistory: [...state.inferenceHistory, {
+          ...entry,
+          id: `inf-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+          timestamp: Date.now(),
+        }],
+      })),
+      clearInferenceHistory: () => set({ inferenceHistory: [] }),
+      setInferenceLossFunction: (lossFunction) => set({ inferenceLossFunction: lossFunction }),
       reset: () => {
         // Clear localStorage
         if (typeof window !== 'undefined') {
@@ -479,9 +540,12 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
             learningRate: 0.01,
             batchSize: 12,
             lossFunction: 'meanSquaredError',
-            optimizer: 'none',
+            optimizer: 'sgd',
           },
           autoscrollLogs: true,
+          inferenceHistory: [],
+          inferenceLossFunction: 'mse',
+          savedModelWeights: null,
         });
       },
       clearNeurons: () => {
@@ -513,6 +577,91 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         csvData: '',
         parsedDataset: null,
       }),
+      saveModelWeights: async (model: tf.Sequential) => {
+        const weightsData: Array<{
+          layerIndex: number;
+          weights: number[][];
+          biases: number[];
+        }> = [];
+
+        for (let i = 0; i < model.layers.length; i++) {
+          const layer = model.layers[i];
+          const layerWeights = layer.getWeights();
+
+          if (layerWeights.length >= 2) {
+            const weightTensor = layerWeights[0];
+            const biasTensor = layerWeights[1];
+
+            const weights = await weightTensor.array() as number[][];
+            const biases = await biasTensor.array() as number[];
+
+            weightsData.push({
+              layerIndex: i,
+              weights,
+              biases,
+            });
+          }
+        }
+
+        set({ savedModelWeights: weightsData });
+      },
+      loadModelWeights: async (model: tf.Sequential): Promise<boolean> => {
+        const state = useNeuralNetworkStore.getState();
+        if (!state.savedModelWeights || state.savedModelWeights.length === 0) {
+          return false;
+        }
+
+        // Verify that the saved weights match the current model structure
+        if (state.savedModelWeights.length !== model.layers.length) {
+          console.warn('Saved weights do not match current model structure (different number of layers)');
+          return false;
+        }
+
+        try {
+          for (let i = 0; i < state.savedModelWeights.length; i++) {
+            const savedLayerData = state.savedModelWeights[i];
+            const layer = model.layers[i];
+
+            if (savedLayerData.layerIndex !== i) {
+              console.warn(`Layer index mismatch at layer ${i}`);
+              return false;
+            }
+
+            const layerWeights = layer.getWeights();
+            if (layerWeights.length < 2) {
+              console.warn(`Layer ${i} doesn't have expected weight structure`);
+              return false;
+            }
+
+            // Check dimensions match
+            const currentWeightShape = layerWeights[0].shape;
+            const currentBiasShape = layerWeights[1].shape;
+
+            if (savedLayerData.weights.length !== currentWeightShape[0] ||
+                savedLayerData.weights[0]?.length !== currentWeightShape[1] ||
+                savedLayerData.biases.length !== currentBiasShape[0]) {
+              console.warn(`Weight dimension mismatch at layer ${i}`);
+              return false;
+            }
+
+            // Set the weights
+            const weightTensor = tf.tensor2d(savedLayerData.weights);
+            const biasTensor = tf.tensor1d(savedLayerData.biases);
+
+            layer.setWeights([weightTensor, biasTensor]);
+
+            // Clean up tensors
+            weightTensor.dispose();
+            biasTensor.dispose();
+          }
+
+          return true;
+        } catch (error) {
+          console.error('Error loading saved weights:', error);
+          return false;
+        }
+      },
+      clearSavedModelWeights: () => set({ savedModelWeights: null }),
     }),
     {
       name: 'neural-network-store', // localStorage key
@@ -523,6 +672,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         selectedNeuronId: state.selectedNeuronId,
         neuronData: state.neuronData,
         // Don't persist model - it will be rebuilt when needed
+        savedModelWeights: state.savedModelWeights, // Persist trained weights
         // Don't persist isTraining - reset to false on reload
         trainingLogs: state.trainingLogs,
         currentEpoch: state.currentEpoch,
@@ -531,12 +681,22 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         parsedDataset: state.parsedDataset,
         trainingConfig: state.trainingConfig,
         autoscrollLogs: state.autoscrollLogs,
+        inferenceHistory: state.inferenceHistory,
+        inferenceLossFunction: state.inferenceLossFunction,
       }),
       // Reset training state on load
       onRehydrateStorage: () => (state) => {
         if (state) {
           state.isTraining = false;
           state.model = null; // Model needs to be rebuilt
+
+          // Recalculate dataset indices if dataset splitting is enabled and we have parsed data
+          if (state.useDatasetSplit && state.parsedDataset) {
+            const totalSamples = state.parsedDataset.inputs.length;
+            if (totalSamples > 0) {
+              state.datasetIndices = calculateIndices(totalSamples, state.datasetSplit, state.topToBottom);
+            }
+          }
         }
       },
     }

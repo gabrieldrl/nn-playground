@@ -10,7 +10,7 @@ export async function runInference(
   const inputTensor = tf.tensor2d([inputs]);
   const prediction = model.predict(inputTensor) as tf.Tensor;
   const result = await prediction.array();
-  
+
   // Clean up tensors
   inputTensor.dispose();
   prediction.dispose();

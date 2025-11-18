@@ -10,7 +10,8 @@ interface TrainingOptions {
   learningRate: number;
   batchSize: number;
   lossFunction: LossFunction;
-  optimizer: 'none' | 'adam';
+  optimizer: 'sgd' | 'adam';
+  startEpoch?: number; // Starting epoch number for continuation training
   validationData?: {
     inputs: number[][];
     outputs: number[][];
@@ -51,10 +52,10 @@ export async function trainModel(
   };
   
   // Select optimizer based on options
-  const optimizer = options.optimizer === 'adam' 
+  const optimizer = options.optimizer === 'adam'
     ? tf.train.adam(options.learningRate)
-    : tf.train.sgd(options.learningRate); // 'none' uses SGD as default
-  
+    : tf.train.sgd(options.learningRate); // 'sgd' uses SGD
+
   model.compile({
     optimizer: optimizer,
     loss: lossMap[options.lossFunction],
@@ -79,8 +80,11 @@ export async function trainModel(
   try {
     // Initialize model with current frozen values before training starts
     await restoreFrozenValues(model);
+
     
     // Training loop with callbacks for live updates
+    const startEpoch = options.startEpoch || 0;
+
     for (let epoch = 0; epoch < options.epochs; epoch++) {
       // Check if training should be stopped (before training this epoch)
       const currentStore = useNeuralNetworkStore.getState();
@@ -89,9 +93,9 @@ export async function trainModel(
         await restoreFrozenValues(model);
         await applyConnectionMasks(model, store.nodes, store.edges);
         await syncModelToStore(model);
-        
+
         store.addTrainingLog({
-          epoch: epoch,
+          epoch: startEpoch + epoch,
           loss: store.currentLoss,
           message: 'Training stopped by user',
         });
@@ -112,11 +116,11 @@ export async function trainModel(
       }
       
       const history = await model.fit(inputTensor, outputTensor, fitOptions);
-      
-      const loss = Array.isArray(history.history.loss) 
+
+      const loss = Array.isArray(history.history.loss)
         ? history.history.loss[0] as number
-        : 0;
-      
+        : history.history.loss as number;
+
       // Extract validation loss if available
       const valLoss = history.history.val_loss && Array.isArray(history.history.val_loss)
         ? history.history.val_loss[0] as number
@@ -126,25 +130,26 @@ export async function trainModel(
       const progress = ((epoch + 1) / options.epochs) * 100;
       
       // Update store
-      store.setCurrentEpoch(epoch + 1);
+      const currentEpochNumber = startEpoch + epoch + 1;
+      store.setCurrentEpoch(currentEpochNumber);
       store.setCurrentLoss(loss);
       store.setTrainingProgress(progress);
       store.addTrainingLog({
-        epoch: epoch + 1,
+        epoch: currentEpochNumber,
         loss: loss,
         valLoss: valLoss,
       });
       
       // Restore frozen values before syncing (so frozen values don't get updated)
       await restoreFrozenValues(model);
-      
+
       // Re-apply connection masks to ensure sparse structure is maintained
       // This ensures non-existent connections stay at 0 during training
       await applyConnectionMasks(model, store.nodes, store.edges);
-      
+
       // Sync model weights/biases to store
       await syncModelToStore(model);
-      
+
       // Small delay to allow UI updates
       await new Promise(resolve => setTimeout(resolve, 10));
     }

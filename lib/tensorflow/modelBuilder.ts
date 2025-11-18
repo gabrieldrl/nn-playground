@@ -126,6 +126,7 @@ export async function applyConnectionMasks(
       const maskedWeightTensor = tf.tensor2d(newWeightArray);
       const biasTensorClone = biasTensor.clone();
 
+
       // Set masked weights (layer.setWeights takes ownership of the tensors)
       layer.setWeights([maskedWeightTensor, biasTensorClone]);
 
@@ -166,7 +167,7 @@ export async function buildModelFromGraph(
     }
     connectionMap.get(edge.source)!.add(edge.target);
   });
-  
+
   // Build reverse adjacency map (incoming edges)
   const reverseAdjacencyMap = new Map<string, string[]>();
   edges.forEach(edge => {
@@ -237,7 +238,18 @@ export async function buildModelFromGraph(
   
   // Apply connection masks to ensure only specified connections are active
   await applyConnectionMasks(model, nodes, edges);
-  
+
+  // Try to load saved model weights if they exist and match the current structure
+  const { useNeuralNetworkStore } = await import('../store/useNeuralNetworkStore');
+  const store = useNeuralNetworkStore.getState();
+  if (store.savedModelWeights) {
+    const weightsLoaded = await store.loadModelWeights(model);
+    if (weightsLoaded) {
+      // Re-apply connection masks after loading weights to ensure sparse structure
+      await applyConnectionMasks(model, nodes, edges);
+    }
+  }
+
   return model;
 }
 
@@ -249,6 +261,18 @@ function mapActivationFunction(activation: ActivationFunction): string {
       return 'sigmoid';
     case 'linear':
       return 'linear';
+    case 'binaryStep':
+      // TensorFlow.js doesn't have a built-in binary step function
+      // thresholdedReLU gives 0 for x < 0 and x for x >= 0
+      // For true binary step (0 or 1), we'd need a custom activation
+      // For now, we'll use thresholdedReLU as an approximation
+      return 'thresholdedReLU';
+    case 'tanh':
+      return 'tanh';
+    case 'softmax':
+      return 'softmax';
+    case 'leakyRelu':
+      return 'leakyRelu';
     default:
       return 'relu';
   }
