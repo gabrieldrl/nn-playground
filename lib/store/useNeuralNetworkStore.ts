@@ -648,11 +648,9 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
             const weightTensor = tf.tensor2d(savedLayerData.weights);
             const biasTensor = tf.tensor1d(savedLayerData.biases);
 
+            // Assign new weights. Do not dispose the tensors because the layer retains
+            // references to them internally.
             layer.setWeights([weightTensor, biasTensor]);
-
-            // Clean up tensors
-            weightTensor.dispose();
-            biasTensor.dispose();
           }
 
           return true;

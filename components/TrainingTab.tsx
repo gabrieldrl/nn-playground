@@ -575,7 +575,7 @@ export default function TrainingTab() {
         <Checkbox
           checked={randomizeWeightsBeforeTraining}
           onChange={setRandomizeWeightsBeforeTraining}
-          label="Randomise weights before training"
+          label="Randomise (non frozen) weights before training"
         />
       </div>
 

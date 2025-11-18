@@ -242,12 +242,9 @@ export async function syncStoreToModel(model: tf.Sequential) {
         const newWeightTensor = tf.tensor2d(newWeightArray);
         const newBiasTensor = tf.tensor1d(newBiasArray);
         
-        // Set the new weights
+        // Set the new weights. Do NOT dispose the tensors afterwards because the layer
+        // keeps references to them internally and TensorFlow.js expects them to remain alive.
         layer.setWeights([newWeightTensor, newBiasTensor]);
-        
-        // Dispose temporary tensors
-        newWeightTensor.dispose();
-        newBiasTensor.dispose();
       }
     }
   }
@@ -376,27 +373,19 @@ export async function restoreAllWeightsFromStore(model: tf.Sequential) {
           console.error('Error setting weights for layer', layerIndex, error);
           // Clean up tensors on error
           if (needsWeightUpdate) {
-            weightTensor.dispose();
           }
           if (needsBiasUpdate) {
-            biasTensor.dispose();
           }
           throw error;
         }
 
         // Dispose new tensors if we created them
         if (needsWeightUpdate) {
-          weightTensor.dispose(); // Dispose original weight tensor
-          // Don't dispose weightTensorToUse as it's now owned by the layer
         }
         if (needsBiasUpdate) {
-          biasTensor.dispose(); // Dispose original bias tensor
-          // Don't dispose biasTensorToUse as it's now owned by the layer
         }
       } else {
         // No updates needed, dispose the original tensors
-        weightTensor.dispose();
-        biasTensor.dispose();
       }
     }
   }
@@ -514,12 +503,9 @@ export async function restoreFrozenValues(model: tf.Sequential) {
         const newWeightTensor = tf.tensor2d(newWeightArray);
         const newBiasTensor = tf.tensor1d(newBiasArray);
         
-        // Set the new weights
+        // Set the new weights. Avoid disposing the tensors here because the layer
+        // keeps references to them internally.
         layer.setWeights([newWeightTensor, newBiasTensor]);
-        
-        // Dispose temporary tensors
-        newWeightTensor.dispose();
-        newBiasTensor.dispose();
       }
     }
   }
