@@ -18,7 +18,7 @@ import ReactFlow, {
   Handle,
   Position,
 } from 'reactflow';
-import { ArrowDown, ArrowUp, MoreHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowUp, MoreHorizontal, RefreshCw, Minimize2 } from 'lucide-react';
 import 'reactflow/dist/style.css';
 import { useNeuralNetworkStore } from '../lib/store/useNeuralNetworkStore';
 
@@ -30,6 +30,8 @@ const NeuronNode = ({ data, selected }: { data: any; selected?: boolean }) => {
     input: 'border-blue-500',
     hidden: 'border-purple-500',
     output: 'border-green-500',
+    recurrent: 'border-orange-500',
+    flatten: 'border-gray-500',
   };
   
   const getIcon = () => {
@@ -40,6 +42,10 @@ const NeuronNode = ({ data, selected }: { data: any; selected?: boolean }) => {
         return <MoreHorizontal className="w-5 h-5 text-black" />;
       case 'output':
         return <ArrowUp className="w-5 h-5 text-black" />;
+      case 'recurrent':
+        return <RefreshCw className="w-5 h-5 text-black" />;
+      case 'flatten':
+        return <Minimize2 className="w-5 h-5 text-black" />;
       default:
         return <MoreHorizontal className="w-5 h-5 text-black" />;
     }
@@ -50,8 +56,8 @@ const NeuronNode = ({ data, selected }: { data: any; selected?: boolean }) => {
       className={`w-16 h-16 bg-white ${typeColors[data.type] || 'border-gray-500'} ${selected ? 'ring-2 ring-blue-400 ring-offset-2' : ''} ${hovered && !selected ? 'ring-2 ring-black ring-offset-2' : ''} flex items-center justify-center relative`}
       style={{ borderWidth: borderWidth }}
     >
-      {/* Input handle (left side) - show for hidden and output neurons */}
-      {(data.type === 'hidden' || data.type === 'output') && (
+      {/* Input handle (left side) - show for hidden, output, recurrent, and flatten neurons */}
+      {(data.type === 'hidden' || data.type === 'output' || data.type === 'recurrent' || data.type === 'flatten') && (
         <Handle
           type="target"
           position={Position.Left}
@@ -61,8 +67,8 @@ const NeuronNode = ({ data, selected }: { data: any; selected?: boolean }) => {
       
       {getIcon()}
       
-      {/* Output handle (right side) - show for input and hidden neurons */}
-      {(data.type === 'input' || data.type === 'hidden') && (
+      {/* Output handle (right side) - show for input, hidden, recurrent, and flatten neurons */}
+      {(data.type === 'input' || data.type === 'hidden' || data.type === 'recurrent' || data.type === 'flatten') && (
         <Handle
           type="source"
           position={Position.Right}
@@ -215,7 +221,7 @@ function NetworkCanvasInner() {
         // Look up weight by source neuron ID
         const weight = targetNeuron.weights[edge.source];
         if (weight !== undefined) {
-          edgeWeights.set(edge.id, Math.abs(weight)); // Use absolute value for thickness
+          edgeWeights.set(edge.id, Math.abs(Array.isArray(weight) ? weight[0] : weight)); // Use absolute value for thickness
         } else {
           edgeWeights.set(edge.id, 0);
         }
@@ -266,7 +272,7 @@ function NetworkCanvasInner() {
   }, [storeEdges, neuronData]);
 
   const handleAddNeuron = useCallback(
-    (type: 'input' | 'hidden' | 'output') => {
+    (type: 'input' | 'hidden' | 'output' | 'recurrent' | 'flatten') => {
       // Generate 4-digit hex ID
       const hexId = Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
       const id = `${type}-${hexId}`;
@@ -311,21 +317,35 @@ function NetworkCanvasInner() {
             className="px-3 py-2 bg-white border-2 border-blue-500 text-black text-sm font-medium hover:bg-blue-50 flex items-center gap-2"
           >
             <ArrowDown className="w-4 h-4" />
-            Add Input
+            Input
           </button>
           <button
             onClick={() => handleAddNeuron('hidden')}
             className="px-3 py-2 bg-white border-2 border-purple-500 text-black text-sm font-medium hover:bg-purple-50 flex items-center gap-2"
           >
-            <MoreHorizontal className="w-5 h-5" />
-            Add Hidden
+            <MoreHorizontal className="w-4 h-4" />
+            Hidden
+          </button>
+          <button
+            onClick={() => handleAddNeuron('recurrent')}
+            className="px-3 py-2 bg-white border-2 border-orange-500 text-black text-sm font-medium hover:bg-orange-50 flex items-center gap-2"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Recurrent
+          </button>
+          <button
+            onClick={() => handleAddNeuron('flatten')}
+            className="px-3 py-2 bg-white border-2 border-gray-500 text-black text-sm font-medium hover:bg-gray-50 flex items-center gap-2"
+          >
+            <Minimize2 className="w-4 h-4" />
+            Flatten
           </button>
           <button
             onClick={() => handleAddNeuron('output')}
             className="px-3 py-2 bg-white border-2 border-green-500 text-black text-sm font-medium hover:bg-green-50 flex items-center gap-2"
           >
             <ArrowUp className="w-4 h-4" />
-            Add Output
+            Output
           </button>
         </div>
 
@@ -408,9 +428,10 @@ function NetworkCanvasInner() {
           const targetType = (targetNode.data as any)?.type || 'unknown';
           
           // Get weight value
-          const weight = targetNeuron?.weights && typeof targetNeuron.weights === 'object'
+          const rawWeight = targetNeuron?.weights && typeof targetNeuron.weights === 'object'
             ? targetNeuron.weights[edge.source] ?? 0
             : 0;
+          const weight = Array.isArray(rawWeight) ? rawWeight[0] : rawWeight;
           
           const getTypeIcon = (type: string) => {
             switch (type) {

@@ -5,509 +5,229 @@ import { useNeuralNetworkStore } from './useNeuralNetworkStore';
  * Syncs TensorFlow.js model weights and biases to the Zustand store
  * This allows React components to display live updates during training
  */
-export async function syncModelToStore(model: tf.Sequential) {
+export async function syncModelToStore(model: tf.LayersModel) {
   const store = useNeuralNetworkStore.getState();
   const layers = model.layers;
-  const nodes = store.nodes;
   const edges = store.edges;
   
-  // Build layer structure (same as modelBuilder)
-  const inputNodes = nodes.filter(n => (n.data as any).type === 'input');
-  const connectionMap = new Map<string, Set<string>>();
-  edges.forEach(edge => {
-    if (!connectionMap.has(edge.source)) {
-      connectionMap.set(edge.source, new Set());
-    }
-    connectionMap.get(edge.source)!.add(edge.target);
-  });
+  // In functional API, layers are flat list but named with node IDs
+  // We can just iterate layers and map to neurons directly
   
-  const reverseAdjacencyMap = new Map<string, string[]>();
-  edges.forEach(edge => {
-    if (!reverseAdjacencyMap.has(edge.target)) {
-      reverseAdjacencyMap.set(edge.target, []);
-    }
-    reverseAdjacencyMap.get(edge.target)!.push(edge.source);
-  });
-  
-  const layerStructure: string[][] = [];
-  layerStructure.push(inputNodes.map(n => n.id));
-  const processed = new Set<string>(inputNodes.map(n => n.id));
-  let currentLayer = [...inputNodes.map(n => n.id)];
-  
-  while (currentLayer.length > 0) {
-    const nextLayer: string[] = [];
-    currentLayer.forEach(nodeId => {
-      const targets = connectionMap.get(nodeId) || new Set();
-      targets.forEach(targetId => {
-        if (!processed.has(targetId)) {
-          const inputs = reverseAdjacencyMap.get(targetId) || [];
-          if (inputs.every(inputId => processed.has(inputId))) {
-            nextLayer.push(targetId);
-            processed.add(targetId);
-          }
-        }
-      });
-    });
-    if (nextLayer.length > 0) {
-      layerStructure.push(nextLayer);
-      currentLayer = nextLayer;
-    } else {
-      break;
-    }
-  }
-  
-  // Process layers sequentially to properly await async operations
-  for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
-    const layer = layers[layerIndex];
-    const weights = layer.getWeights();
+  for (const layer of layers) {
+      const nodeId = layer.name;
+      const neuron = store.neuronData[nodeId];
+      
+      // Skip if not a neuron layer (e.g. merge layers if any) or no corresponding neuron data
+      if (!neuron) continue;
+      
+      // Skip layers with no weights (Input, Flatten)
+      const weights = layer.getWeights();
+      if (weights.length === 0) continue;
+      
+      // Dense: [kernel, bias]
+      // RNN: [kernel, recurrent_kernel, bias]
+      
     if (weights.length >= 2) {
-      const weightTensor = weights[0]; // Shape: [inputSize, outputSize]
-      const biasTensor = weights[1]; // Shape: [outputSize]
-      
-      // Get values as arrays
-      const weightValues = await weightTensor.array();
-      const biasValues = await biasTensor.array();
-      
-      // Type assertions for tensor arrays
-      const weightArray = weightValues as number[][];
-      const biasArray = biasValues as number[];
-      
-      // Get layer structure
-      const currentLayerNodes = layerStructure[layerIndex];
-      const nextLayerNodes = layerStructure[layerIndex + 1];
-      
-      if (!currentLayerNodes || !nextLayerNodes) continue;
-      
-      // Update each output neuron in this layer
-      nextLayerNodes.forEach((outputNeuronId, outputIdx) => {
-        if (outputIdx >= biasArray.length) return;
-        
-        const neuron = store.neuronData[outputNeuronId];
-        if (!neuron) return;
-        
-        // Build weight map: source neuron ID -> weight value
-        const weightMap: Record<string, number> = {};
-        currentLayerNodes.forEach((inputNeuronId, inputIdx) => {
-          // Check if connection exists
-          if (connectionMap.get(inputNeuronId)?.has(outputNeuronId)) {
-            // Weight is at weightArray[inputIdx][outputIdx]
-            if (inputIdx < weightArray.length && outputIdx < weightArray[inputIdx].length) {
-              weightMap[inputNeuronId] = weightArray[inputIdx][outputIdx];
+          const kernelTensor = weights[0];
+          const biasTensor = weights[weights.length - 1]; // Bias is always last
+          
+          const kernel = await kernelTensor.array() as number[][];
+          const bias = (await biasTensor.array() as number[])[0]; // Bias is scalar [1] -> value
+          
+          // Map kernel weights back to edges
+          // We need to know input order to map kernel rows to source IDs
+          const incomingEdges = edges.filter(e => e.target === nodeId);
+          incomingEdges.sort((a, b) => a.source.localeCompare(b.source));
+          
+          const neuronWeights: Record<string, number> = {};
+          
+          // If input is scalar, kernel is [num_edges, 1]
+          incomingEdges.forEach((edge, idx) => {
+              // kernel is column vector [n, 1]
+              // kernel[idx][0] is the weight
+              if (idx < kernel.length) {
+                  neuronWeights[edge.source] = kernel[idx][0];
+              }
+          });
+          
+          // If RNN, handle recurrent weight
+          if (weights.length === 3) {
+              const recurrentKernelTensor = weights[1];
+              const recurrentKernel = await recurrentKernelTensor.array() as number[][];
+              // [1, 1] for simple RNN
+              neuronWeights[nodeId] = recurrentKernel[0][0];
             }
-          }
-        });
         
-        // Only update non-frozen values
+          // Update store
         const updates: any = {};
         
         // Update weights only if not frozen
         if (!neuron.frozen?.weights) {
-          updates.weights = weightMap;
+              // Merge with existing weights to preserve structure if needed, 
+              // but here we rebuilt weights map from scratch based on edges.
+              // Just update the values we found.
+              updates.weights = { ...neuron.weights, ...neuronWeights };
         }
         
         // Update bias only if not frozen
         if (!neuron.frozen?.bias) {
-          updates.bias = biasArray[outputIdx];
+              updates.bias = bias;
         }
         
-        // Only update if there are changes to make
         if (Object.keys(updates).length > 0) {
-          store.updateNeuronData(outputNeuronId, updates);
+              store.updateNeuronData(nodeId, updates);
         }
-      });
     }
   }
 }
 
 /**
- * Gets neuron data for a specific neuron ID
+ * Restores frozen weights and biases in the model from the store
+ * This ensures that "frozen" parameters don't get updated by the optimizer
  */
-export function getNeuronData(neuronId: string) {
+export async function restoreFrozenValues(model: tf.LayersModel) {
   const store = useNeuralNetworkStore.getState();
-  return store.neuronData[neuronId] || null;
-}
-
-/**
- * Syncs all weights and biases from the store to the TensorFlow model
- * This ensures manual edits to weights/biases are reflected in the model
- */
-export async function syncStoreToModel(model: tf.Sequential) {
-  const store = useNeuralNetworkStore.getState();
-  const layers = model.layers;
-  const nodes = store.nodes;
   
-  // Build layer structure
-  const inputNodes = nodes.filter((n: any) => (n.data as any).type === 'input');
-  const connectionMap = new Map<string, Set<string>>();
-  store.edges.forEach(edge => {
-    if (!connectionMap.has(edge.source)) {
-      connectionMap.set(edge.source, new Set());
-    }
-    connectionMap.get(edge.source)!.add(edge.target);
-  });
-  
-  const reverseAdjacencyMap = new Map<string, string[]>();
-  store.edges.forEach(edge => {
-    if (!reverseAdjacencyMap.has(edge.target)) {
-      reverseAdjacencyMap.set(edge.target, []);
-    }
-    reverseAdjacencyMap.get(edge.target)!.push(edge.source);
-  });
-  
-  const layerStructure: string[][] = [];
-  layerStructure.push(inputNodes.map(n => n.id));
-  const processed = new Set<string>(inputNodes.map(n => n.id));
-  let currentLayer = [...inputNodes.map(n => n.id)];
-  
-  while (currentLayer.length > 0) {
-    const nextLayer: string[] = [];
-    currentLayer.forEach(nodeId => {
-      const targets = connectionMap.get(nodeId) || new Set();
-      targets.forEach(targetId => {
-        if (!processed.has(targetId)) {
-          const inputs = reverseAdjacencyMap.get(targetId) || [];
-          if (inputs.every(inputId => processed.has(inputId))) {
-            nextLayer.push(targetId);
-            processed.add(targetId);
-          }
-        }
-      });
-    });
-    if (nextLayer.length > 0) {
-      layerStructure.push(nextLayer);
-      currentLayer = nextLayer;
-    } else {
-      break;
-    }
-  }
-  
-  // Process each layer
-  for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
-    const layer = layers[layerIndex];
-    const weights = layer.getWeights();
-    
-    if (weights.length >= 2) {
-      const weightTensor = weights[0];
-      const biasTensor = weights[1];
+  // Iterate layers and restore frozen values
+  for (const layer of model.layers) {
+      const nodeId = layer.name;
+      const neuron = store.neuronData[nodeId];
+      if (!neuron) continue;
       
-      // Get current values
-      const weightValues = await weightTensor.array();
-      const biasValues = await biasTensor.array();
-      const weightArray = weightValues as number[][];
-      const biasArray = biasValues as number[];
+      // Check if anything is frozen
+      // We treat undefined as false (not frozen)
+      const isWeightsFrozen = !!neuron.frozen?.weights;
+      const isBiasFrozen = !!neuron.frozen?.bias;
+      const isRecurrentFrozen = !!neuron.frozen?.recurrentWeights;
+      
+      // If nothing is frozen, we MUST skip restoration to allow training updates
+      if (!isWeightsFrozen && !isBiasFrozen && !isRecurrentFrozen) continue;
+      
+    const weights = layer.getWeights();
+      if (weights.length === 0) continue;
       
       let needsUpdate = false;
-      const newWeightArray = weightArray.map(row => [...row]);
-      const newBiasArray = [...biasArray];
       
-      // Get current and next layer nodes for this layer index
-      const currentLayerNodes = layerStructure[layerIndex];
-      const nextLayerNodes = layerStructure[layerIndex + 1];
-      
-      if (!currentLayerNodes || !nextLayerNodes) continue;
-      
-      // Sync ALL values from store to model
-      nextLayerNodes.forEach((outputNeuronId, outputIdx) => {
-        if (outputIdx >= biasArray.length) return;
+      // Get current model weights (to modify)
+      const kernelTensor = weights[0];
+      const biasTensor = weights[weights.length - 1];
+      const kernel = await kernelTensor.array() as number[][];
+      const bias = await biasTensor.array() as number[];
         
-        const neuron = store.neuronData[outputNeuronId];
-        if (!neuron) return;
-        
-        // Sync bias from store
-        if (neuron.bias !== undefined && newBiasArray[outputIdx] !== neuron.bias) {
-          newBiasArray[outputIdx] = neuron.bias;
+      const newKernel = kernel.map(row => [...row]);
+      const newBias = [...bias];
+      
+      // Restore frozen bias
+      if (isBiasFrozen) {
+          newBias[0] = neuron.bias;
           needsUpdate = true;
         }
         
-        // Sync weights from store
-        if (neuron.weights && typeof neuron.weights === 'object') {
-          currentLayerNodes.forEach((inputNeuronId, inputIdx) => {
-            // Check if connection exists
-            if (connectionMap.get(inputNeuronId)?.has(outputNeuronId)) {
-              const storeWeight = neuron.weights[inputNeuronId];
-              if (storeWeight !== undefined && 
-                  inputIdx < newWeightArray.length && 
-                  outputIdx < newWeightArray[inputIdx].length &&
-                  newWeightArray[inputIdx][outputIdx] !== storeWeight) {
-                newWeightArray[inputIdx][outputIdx] = storeWeight;
+      // Restore frozen weights
+      if (isWeightsFrozen) {
+          const incomingEdges = store.edges.filter(e => e.target === nodeId);
+          incomingEdges.sort((a, b) => a.source.localeCompare(b.source));
+          
+          incomingEdges.forEach((edge, idx) => {
+              if (idx < newKernel.length) {
+                  const frozenVal = neuron.weights[edge.source];
+                  if (frozenVal !== undefined) {
+                      newKernel[idx][0] = Array.isArray(frozenVal) ? frozenVal[0] : frozenVal;
                 needsUpdate = true;
               }
             }
           });
         }
-      });
       
-      // Update the layer if any values changed
-      if (needsUpdate) {
-        const newWeightTensor = tf.tensor2d(newWeightArray);
-        const newBiasTensor = tf.tensor1d(newBiasArray);
+      const newWeightsList = [tf.tensor2d(newKernel), tf.tensor1d(newBias)];
         
-        // Set the new weights. Do NOT dispose the tensors afterwards because the layer
-        // keeps references to them internally and TensorFlow.js expects them to remain alive.
-        layer.setWeights([newWeightTensor, newBiasTensor]);
-      }
-    }
-  }
-}
-
-/**
- * Restores all current weights and biases from store to TensorFlow model
- * Used when we want to preserve current weights instead of random initialization
- */
-export async function restoreAllWeightsFromStore(model: tf.Sequential) {
-  const store = useNeuralNetworkStore.getState();
-  const layers = model.layers;
-  const nodes = store.nodes;
-  const neuronData = store.neuronData;
-
-  // Check if model is disposed (if available)
-  if ((model as any).isDisposed) {
-    console.error('Model is already disposed in restoreAllWeightsFromStore');
-    return;
-  }
-
-  // Build layer structure (same logic as syncModelToStore)
-  const inputNodes = nodes.filter((n: any) => (n.data as any).type === 'input');
-  const connectionMap = new Map<string, Set<string>>();
-  store.edges.forEach(edge => {
-    if (!connectionMap.has(edge.source)) {
-      connectionMap.set(edge.source, new Set());
-    }
-    connectionMap.get(edge.source)!.add(edge.target);
-  });
-
-  const reverseAdjacencyMap = new Map<string, string[]>();
-  store.edges.forEach(edge => {
-    if (!reverseAdjacencyMap.has(edge.target)) {
-      reverseAdjacencyMap.set(edge.target, []);
-    }
-    reverseAdjacencyMap.get(edge.target)!.push(edge.source);
-  });
-
-  const layerStructure: string[][] = [];
-  layerStructure.push(inputNodes.map(n => n.id));
-  const processed = new Set<string>(inputNodes.map(n => n.id));
-  let currentLayer = [...inputNodes.map(n => n.id)];
-
-  while (currentLayer.length > 0) {
-    const nextLayer: string[] = [];
-    currentLayer.forEach(nodeId => {
-      const targets = connectionMap.get(nodeId) || new Set();
-      targets.forEach(targetId => {
-        if (!processed.has(targetId)) {
-          const inputs = reverseAdjacencyMap.get(targetId) || [];
-          if (inputs.every(inputId => processed.has(inputId))) {
-            nextLayer.push(targetId);
-            processed.add(targetId);
-          }
-        }
-      });
-    });
-    if (nextLayer.length > 0) {
-      layerStructure.push(nextLayer);
-    }
-    currentLayer = nextLayer;
-  }
-
-  // Process each layer (same as syncModelToStore)
-  for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
-    const layer = layers[layerIndex];
-    const weights = layer.getWeights();
-    if (weights.length >= 2) {
-      // This is a dense layer with weights and biases
-      // layerIndex 0 = input->first hidden, layerIndex 1 = first hidden->second hidden, etc.
-      const layerNeurons = layerStructure[layerIndex + 1]; // Skip input layer, same as original logic
-      if (!layerNeurons) continue;
-      const weightTensor = weights[0]; // Shape: [inputSize, outputSize]
-      const biasTensor = weights[1]; // Shape: [outputSize]
-
-      // Get current values
-      const weightValues = await weightTensor.array();
-      const biasValues = await biasTensor.array();
-      const weightArray = weightValues as number[][];
-      const biasArray = biasValues as number[];
-
-      let needsWeightUpdate = false;
-      let needsBiasUpdate = false;
-      const newWeightArray = weightArray.map(row => [...row]);
-      const newBiasArray = [...biasArray];
-
-      // Sync weights from store
-      layerNeurons.forEach((neuronId, neuronIndex) => {
-        const neuron = neuronData[neuronId];
-        if (neuron) {
-          // Sync bias
-          if (neuron.bias !== newBiasArray[neuronIndex]) {
-            newBiasArray[neuronIndex] = neuron.bias;
-            needsBiasUpdate = true;
-          }
-
-          // Sync weights
-          const inputNeurons = reverseAdjacencyMap.get(neuronId) || [];
-          inputNeurons.forEach((inputId, inputIndex) => {
-            const weight = neuron.weights[inputId];
-            if (weight !== undefined && weight !== newWeightArray[inputIndex][neuronIndex]) {
-              newWeightArray[inputIndex][neuronIndex] = weight;
-              needsWeightUpdate = true;
+      // Restore recurrent weights if RNN
+      if (weights.length === 3) {
+          const recurrentTensor = weights[1];
+          const recurrent = await recurrentTensor.array() as number[][];
+          const newRecurrent = recurrent.map(row => [...row]);
+          
+          // Check if frozen - "Freeze Memory" or "Freeze Weights" might cover this
+          // In editor, we grouped them or added specific toggle.
+          // Let's use specific flag if available, or fallback to 'weights' if bundled?
+          // In Plan we said: Update freezing application to handle RNN-specific weights separately when "Freeze Memory" is selected.
+          
+          // We added `recurrentWeights` to Frozen interface.
+          if (isRecurrentFrozen) {
+               const frozenVal = neuron.weights[nodeId]; // Stored self-weight
+               if (frozenVal !== undefined) {
+                   newRecurrent[0][0] = Array.isArray(frozenVal) ? frozenVal[0] : frozenVal;
+                   needsUpdate = true;
             }
-          });
-        }
-      });
-
-      // Apply updates
-      if (needsWeightUpdate || needsBiasUpdate) {
-        let weightTensorToUse = weightTensor;
-        let biasTensorToUse = biasTensor;
-
-        if (needsWeightUpdate) {
-          weightTensorToUse = tf.tensor2d(newWeightArray);
-        }
-
-        if (needsBiasUpdate) {
-          biasTensorToUse = tf.tensor(newBiasArray);
-        }
-
-        try {
-          layer.setWeights([weightTensorToUse, biasTensorToUse]);
-        } catch (error) {
-          console.error('Error setting weights for layer', layerIndex, error);
-          // Clean up tensors on error
-          if (needsWeightUpdate) {
           }
-          if (needsBiasUpdate) {
-          }
-          throw error;
+          
+          // Insert recurrent tensor in middle
+          newWeightsList.splice(1, 0, tf.tensor2d(newRecurrent));
         }
 
-        // Dispose new tensors if we created them
-        if (needsWeightUpdate) {
-        }
-        if (needsBiasUpdate) {
-        }
-      } else {
-        // No updates needed, dispose the original tensors
-      }
+      if (needsUpdate) {
+          layer.setWeights(newWeightsList);
     }
   }
 }
 
 /**
- * Restores frozen weights and biases to the TensorFlow model
- * This prevents frozen values from being updated during training
+ * Forcefully restores all weights from store to model
+ * Used when starting training to ensure model matches UI
  */
-export async function restoreFrozenValues(model: tf.Sequential) {
-  const store = useNeuralNetworkStore.getState();
-  const layers = model.layers;
-  const nodes = store.nodes;
-  
-  // Process each layer
-  for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
-    const layer = layers[layerIndex];
-    const weights = layer.getWeights();
+export async function restoreAllWeightsFromStore(model: tf.LayersModel) {
+    // Just re-use the sync logic but force update everything
+    // Actually we can reuse `restoreFrozenValues` logic but ignore frozen flags?
+    // Or just reuse the implementation but assume everything "frozen" to store state.
     
-    if (weights.length >= 2) {
-      const weightTensor = weights[0]; // Shape: [inputSize, outputSize]
-      const biasTensor = weights[1]; // Shape: [outputSize]
+  const store = useNeuralNetworkStore.getState();
+    for (const layer of model.layers) {
+      const nodeId = layer.name;
+      const neuron = store.neuronData[nodeId];
+      if (!neuron) continue;
       
-      // Get current values
-      const weightValues = await weightTensor.array();
-      const biasValues = await biasTensor.array();
-      const weightArray = weightValues as number[][];
-      const biasArray = biasValues as number[];
+    const weights = layer.getWeights();
+      if (weights.length === 0) continue;
       
-      let needsUpdate = false;
-      const newWeightArray = weightArray.map(row => [...row]);
-      const newBiasArray = [...biasArray];
+      // Get current weights structure
+      const kernelTensor = weights[0];
+      const kernel = await kernelTensor.array() as number[][];
       
-      // Build layer structure to map neurons correctly
-      const inputNodes = nodes.filter((n: any) => (n.data as any).type === 'input');
-      const connectionMap = new Map<string, Set<string>>();
-      store.edges.forEach(edge => {
-        if (!connectionMap.has(edge.source)) {
-          connectionMap.set(edge.source, new Set());
-        }
-        connectionMap.get(edge.source)!.add(edge.target);
+      // Construct new weights from store
+      const newKernel = kernel.map(row => [...row]); // shape [n, 1]
+      const newBias = [neuron.bias]; // shape [1]
+      
+      // Input weights
+      const incomingEdges = store.edges.filter(e => e.target === nodeId);
+      incomingEdges.sort((a, b) => a.source.localeCompare(b.source));
+      
+      incomingEdges.forEach((edge, idx) => {
+          if (idx < newKernel.length) {
+              const val = neuron.weights[edge.source];
+              if (val !== undefined) newKernel[idx][0] = Array.isArray(val) ? val[0] : val;
+          }
       });
       
-      const reverseAdjacencyMap = new Map<string, string[]>();
-      store.edges.forEach(edge => {
-        if (!reverseAdjacencyMap.has(edge.target)) {
-          reverseAdjacencyMap.set(edge.target, []);
-        }
-        reverseAdjacencyMap.get(edge.target)!.push(edge.source);
-      });
+      const newWeightsList = [tf.tensor2d(newKernel), tf.tensor1d(newBias)];
       
-      const layerStructure: string[][] = [];
-      layerStructure.push(inputNodes.map(n => n.id));
-      const processed = new Set<string>(inputNodes.map(n => n.id));
-      let currentLayer = [...inputNodes.map(n => n.id)];
-      
-      while (currentLayer.length > 0) {
-        const nextLayer: string[] = [];
-        currentLayer.forEach(nodeId => {
-          const targets = connectionMap.get(nodeId) || new Set();
-          targets.forEach(targetId => {
-            if (!processed.has(targetId)) {
-              const inputs = reverseAdjacencyMap.get(targetId) || [];
-              if (inputs.every(inputId => processed.has(inputId))) {
-                nextLayer.push(targetId);
-                processed.add(targetId);
-              }
-            }
-          });
-        });
-        if (nextLayer.length > 0) {
-          layerStructure.push(nextLayer);
-          currentLayer = nextLayer;
-        } else {
-          break;
-        }
+      // Recurrent weights
+      if (weights.length === 3) {
+          const recurrentTensor = weights[1];
+          const recurrent = await recurrentTensor.array() as number[][];
+          const newRecurrent = recurrent.map(row => [...row]);
+          
+          const val = neuron.weights[nodeId];
+          if (val !== undefined) newRecurrent[0][0] = Array.isArray(val) ? val[0] : val;
+          
+          newWeightsList.splice(1, 0, tf.tensor2d(newRecurrent));
       }
       
-      // Get current and next layer nodes for this layer index
-      const currentLayerNodes = layerStructure[layerIndex];
-      const nextLayerNodes = layerStructure[layerIndex + 1];
-      
-      if (!currentLayerNodes || !nextLayerNodes) return;
-      
-      // Restore frozen values
-      nextLayerNodes.forEach((outputNeuronId, outputIdx) => {
-        if (outputIdx >= biasArray.length) return;
-        
-        const neuron = store.neuronData[outputNeuronId];
-        if (!neuron) return;
-        
-        // Restore frozen bias
-        if (neuron.frozen?.bias) {
-          newBiasArray[outputIdx] = neuron.bias;
-          needsUpdate = true;
+      layer.setWeights(newWeightsList);
         }
-        
-        // Restore frozen weights
-        if (neuron.frozen?.weights && neuron.weights && typeof neuron.weights === 'object') {
-          currentLayerNodes.forEach((inputNeuronId, inputIdx) => {
-            // Check if connection exists and weight is frozen
-            if (connectionMap.get(inputNeuronId)?.has(outputNeuronId)) {
-              const weight = neuron.weights[inputNeuronId];
-              if (weight !== undefined && inputIdx < newWeightArray.length && outputIdx < newWeightArray[inputIdx].length) {
-                newWeightArray[inputIdx][outputIdx] = weight;
-                needsUpdate = true;
-              }
-            }
-          });
-        }
-      });
-      
-      // Update the layer if any frozen values were restored
-      if (needsUpdate) {
-        const newWeightTensor = tf.tensor2d(newWeightArray);
-        const newBiasTensor = tf.tensor1d(newBiasArray);
-        
-        // Set the new weights. Avoid disposing the tensors here because the layer
-        // keeps references to them internally.
-        layer.setWeights([newWeightTensor, newBiasTensor]);
-      }
-    }
-  }
 }
 
+// Add a placeholder syncStoreToModel for Functional API since explicit rebuilding is preferred currently
+// or implement efficient weight pushing later.
+export async function syncStoreToModel(model: tf.LayersModel) {
+    await restoreAllWeightsFromStore(model);
+      }

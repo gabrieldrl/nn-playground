@@ -102,8 +102,11 @@ export default function TrainingTab() {
     setShouldStopTraining(true);
   };
   
-  const handleTrain = async (continueTraining = false) => {
+  const handleTrain = async (continueTraining = false, forceRandomize = false) => {
     setError(null);
+
+    // Determine effective randomization
+    const shouldRandomize = randomizeWeightsBeforeTraining || forceRandomize;
 
     if (!continueTraining) {
       clearTrainingLogs();
@@ -132,8 +135,8 @@ export default function TrainingTab() {
     }
     
     const datasetValidation = validateDataset(
-      parsedDataset.inputs,
-      parsedDataset.outputs,
+      parsedDataset.inputs as number[][], // Cast for now, validateDataset needs update but this is just structure check
+      parsedDataset.outputs as number[][],
       inputNodes.length,
       outputNodes.length
     );
@@ -163,12 +166,14 @@ export default function TrainingTab() {
       }
       
       // Build fresh model from scratch
-      const model = await buildModelFromGraph(nodes, edges, neuronData);
+      // If randomizing, do NOT init from store (let TFJS init randomly)
+      const initWeights = !shouldRandomize;
+      const model = await buildModelFromGraph(nodes, edges, neuronData, initWeights);
 
-      setModel(model);
+      setModel(model as any); // Cast to any or update store type to LayersModel
 
       // If not randomizing weights, restore current weights from store
-      if (!randomizeWeightsBeforeTraining) {
+      if (!shouldRandomize) {
         console.log('Restoring weights from store...');
         await restoreAllWeightsFromStore(model);
         console.log('Weights restored successfully');
@@ -194,12 +199,12 @@ export default function TrainingTab() {
       
       addTrainingLog({ epoch: 0, loss: 0, message: 'Model built successfully' });
       
-      let trainInputs: number[][];
-      let trainOutputs: number[][];
-      let validationInputs: number[][] = [];
-      let validationOutputs: number[][] = [];
-      let testInputs: number[][] = [];
-      let testOutputs: number[][] = [];
+      let trainInputs: (number | number[])[][];
+      let trainOutputs: (number | number[])[][];
+      let validationInputs: (number | number[])[][] = [];
+      let validationOutputs: (number | number[])[][] = [];
+      let testInputs: (number | number[])[][] = [];
+      let testOutputs: (number | number[])[][] = [];
       
       if (useDatasetSplit) {
         // Ensure dataset indices are calculated
@@ -283,22 +288,50 @@ export default function TrainingTab() {
       
       // Evaluate on test set if available
       if (testInputs.length > 0) {
+        // Construct input tensors for evaluation
+        const inputTensors: tf.Tensor[] = [];
+        const outputTensors: tf.Tensor[] = [];
+        const numInputs = model.inputs.length;
+        const numOutputs = model.outputs.length;
+
+        for (let col = 0; col < numInputs; col++) {
+            const colData = testInputs.map(row => row[col]);
+            const isSequence = Array.isArray(colData[0]);
+            if (isSequence) {
+                inputTensors.push(tf.tensor(colData as number[][]).expandDims(2));
+            } else {
+                inputTensors.push(tf.tensor2d(colData as number[], [colData.length, 1]));
+            }
+        }
+        
+        for (let col = 0; col < numOutputs; col++) {
+            const colData = testOutputs.map(row => row[col]);
+            const isSequence = Array.isArray(colData[0]);
+            if (isSequence) {
+                outputTensors.push(tf.tensor(colData as number[][]).expandDims(2));
+            } else {
+                outputTensors.push(tf.tensor2d(colData as number[], [colData.length, 1]));
+            }
+        }
+
         const testEvaluation = await model.evaluate(
-          tf.tensor2d(testInputs),
-          tf.tensor2d(testOutputs),
+          inputTensors as any,
+          outputTensors as any,
           { batchSize: trainingConfig.batchSize }
         );
         const testLossTensor = Array.isArray(testEvaluation) ? testEvaluation[0] : testEvaluation;
         const testLoss = await testLossTensor.array();
         const testLossValue = Array.isArray(testLoss) ? testLoss[0] as number : testLoss as number;
+        
+        // Clean up
         testLossTensor.dispose();
-        tf.tensor2d(testInputs).dispose();
-        tf.tensor2d(testOutputs).dispose();
+        inputTensors.forEach(t => t.dispose());
+        outputTensors.forEach(t => t.dispose());
         
         addTrainingLog({ 
           epoch: trainingConfig.epochs, 
           loss: testLossValue, 
-          message: `Test Loss (Eval): ${testLossValue.toFixed(6)}` 
+          message: `Test Loss (Eval): ${typeof testLossValue === 'number' ? testLossValue.toFixed(6) : String(testLossValue)}` 
         });
       }
       
@@ -308,12 +341,16 @@ export default function TrainingTab() {
       addTrainingLog({
         epoch: finalEpoch,
         loss: finalState.currentLoss,
-        message: `Training completed - Final Loss (Eval): ${finalState.currentLoss.toFixed(6)}`
+        message: `Training completed - Final Loss (Eval): ${typeof finalState.currentLoss === 'number' ? finalState.currentLoss.toFixed(6) : String(finalState.currentLoss)}`
       });
 
       // Save the trained model weights for persistence
       if (model) {
-        await finalState.saveModelWeights(model);
+        // Cast model to Sequential to match store interface (which expects Sequential)
+        // OR update store to accept LayersModel.
+        // Since saveModelWeights logic handles layers manually, it might work if we cast it.
+        // The store type definition needs update eventually.
+        await finalState.saveModelWeights(model as any);
         addTrainingLog({
           epoch: finalEpoch,
           loss: finalState.currentLoss,
@@ -338,9 +375,41 @@ export default function TrainingTab() {
   const handleFlushAndTrain = async () => {
     // Clear saved model weights first
     useNeuralNetworkStore.getState().clearSavedModelWeights();
+    
+    // Clear all weights and biases in the store to 0 (respecting frozen ones)
+    useNeuralNetworkStore.getState().clearWeightsAndBiases();
 
-    // Then proceed with normal training (which will initialize with random weights)
-    await handleTrain();
+    // Then proceed with training
+    // We pass forceRandomize=false because we want to start from the cleared (zeroed) state,
+    // NOT random weights. 
+    // Wait, if we clear to 0, the model won't learn well (symmetry problem).
+    // "Flush Model & Train" usually implies "Reset to clean slate and train from scratch".
+    // "Train from scratch" usually means random initialization.
+    
+    // If the user wants to train from 0-initialized weights, they can use "Clear All Config" in the UI.
+    // "Flush Model" button context usually means "Forget everything I learned and start over".
+    // Starting over means random weights for standard training.
+    
+    // However, the prompt says: "flsuh model and train (whihc should reset al.l wieght and bias values in the model to zero (respecting frozen ones)".
+    // If the user explicitly asked for reset to zero, we should do that.
+    // But typically we initialize randomly.
+    
+    // Let's assume "Flush" means "Reset to Initial State".
+    // If "Randomise weights" is checked, initial state is random.
+    // If "Randomise weights" is unchecked, initial state is... current store state?
+    // If we clear store state to 0, then initial state is 0.
+    
+    // Let's stick to the user's definition: "reset all weights and biases to 0... and train".
+    // But if we train from all 0s, gradients might be zero or symmetric.
+    // Maybe they mean "Reset to Random"?
+    // "randomise weights before training... does not fix this".
+    // "flush model... should reset... to zero".
+    
+    // Let's implement the reset to 0 as requested for "Flush".
+    // But we must ensure `forceRandomize` is FALSE in handleTrain, 
+    // otherwise it will overwrite our 0s with randoms.
+    
+    await handleTrain(false, false);
   };
 
   return (

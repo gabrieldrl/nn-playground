@@ -29,6 +29,10 @@ export default function PresetsPage() {
     // Add nodes one by one (this creates neuronData entries)
     preset.nodes.forEach(node => {
       addNode(node);
+      // Handle specialized node data that might need explicit updates in store
+      if (node.data.dataMode === 'sequence' || node.data.type === 'recurrent' || node.data.type === 'flatten') {
+          updateNeuronData(node.id, node.data);
+      }
     });
     
     // Add edges one by one (this updates neuronData with input counts and weights)
@@ -129,6 +133,7 @@ export default function PresetsPage() {
               </div>
               
               <div className="text-xs text-gray-600 mb-4 space-y-1">
+                <p className="mb-2">{preset.description}</p>
                 <div>
                   <strong>Inputs:</strong> {preset.nodes.filter(n => (n.data as any).type === 'input').length}
                 </div>

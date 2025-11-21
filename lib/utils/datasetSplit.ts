@@ -2,13 +2,13 @@
  * Splits a dataset into training, validation, and test sets based on stored indices
  */
 export function splitDataset(
-  inputs: number[][],
-  outputs: number[][],
+  inputs: (number | number[])[][],
+  outputs: (number | number[])[][],
   indices: { train: number[]; validation: number[]; test: number[] }
 ): {
-  train: { inputs: number[][]; outputs: number[][] };
-  validation: { inputs: number[][]; outputs: number[][] };
-  test: { inputs: number[][]; outputs: number[][] };
+  train: { inputs: (number | number[])[][]; outputs: (number | number[])[][] };
+  validation: { inputs: (number | number[])[][]; outputs: (number | number[])[][] };
+  test: { inputs: (number | number[])[][]; outputs: (number | number[])[][] };
 } {
   // Use indices to select the correct rows
   const trainInputs = indices.train.map(idx => inputs[idx]);

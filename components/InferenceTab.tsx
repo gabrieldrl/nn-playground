@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Play, Trash2, TestTube } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Play, Trash2, TestTube, ArrowDown, ArrowUp } from 'lucide-react';
 import * as tf from '@tensorflow/tfjs';
 import { useNeuralNetworkStore, ActivationFunction } from '../lib/store/useNeuralNetworkStore';
 import { runInference } from '../lib/tensorflow/inference';
@@ -55,17 +55,107 @@ export default function InferenceTab() {
   
   const inputNodes = nodes.filter(n => (n.data as any).type === 'input');
   const outputNodes = nodes.filter(n => (n.data as any).type === 'output');
-  const [inputs, setInputs] = useState<number[]>(Array(inputNodes.length).fill(0));
-  const [expectedOutputs, setExpectedOutputs] = useState<number[]>(Array(outputNodes.length).fill(0));
-  const [outputs, setOutputs] = useState<number[] | null>(null);
+
+  // Calculate column structure for rendering (similar to DatasetTab)
+  const columnStructure = useMemo(() => {
+    const structure: {
+      header: string;
+      nodeId: string;
+      nodeIndex: number; // Index in the inputs/outputs array
+      subIndex: number; // Index within the array value (or -1 for scalar)
+      isInput: boolean;
+    }[] = [];
+
+    // Inputs
+    inputNodes.forEach((node, idx) => {
+      const data = neuronData?.[node.id] || (node.data as any);
+      
+      const isSequence = data.isSequence ?? data.dataMode === 'sequence';
+      const inputType = data.inputType || 'scalar';
+      
+      const sequenceLength = isSequence ? (data.sequenceLength || 1) : 1;
+      const vectorSize = inputType === 'vector' ? (data.featureCount || 1) : 1;
+
+      for (let t = 0; t < sequenceLength; t++) {
+        for (let f = 0; f < vectorSize; f++) {
+            let header = node.id;
+            if (isSequence) header += `[t=${t}]`;
+            if (inputType === 'vector') header += `[f=${f}]`;
+            
+            structure.push({
+                header,
+                nodeId: node.id,
+                nodeIndex: idx,
+                subIndex: (sequenceLength === 1 && vectorSize === 1) ? -1 : (t * vectorSize + f),
+                isInput: true
+            });
+        }
+      }
+    });
+
+    // Outputs - For now assuming scalars for output nodes, or simple mapping
+    // In future if outputs become vector/sequences, this loop needs update similar to inputs
+    outputNodes.forEach((node, idx) => {
+        // Check if output node expects sequence/vector (currently rare in this app, but good for future proofing)
+        // Assuming scalar outputs for now to match simple output node definition
+        // If we want to support sequence output, we need to know the expected length.
+        // Currently output nodes don't have sequence length config usually.
+        // But if it follows a returnSequences=true RNN, it implies sequence output.
+        // Let's stick to simple scalar outputs for now unless we see data suggesting otherwise.
+        
+        // Actually, let's check the actual output value if available to infer structure? 
+        // No, structure should be static.
+        
+        structure.push({
+            header: node.id,
+            nodeId: node.id,
+            nodeIndex: idx,
+            subIndex: -1,
+            isInput: false
+        });
+    });
+
+    return structure;
+  }, [inputNodes, outputNodes, neuronData]);
+
+  // Split structure into inputs and outputs for separate rendering
+  const inputColumns = columnStructure.filter(c => c.isInput);
+  const outputColumns = columnStructure.filter(c => !c.isInput);
+
+  const [inputs, setInputs] = useState<(number | number[])[]>(Array(inputNodes.length).fill(0));
+  const [expectedOutputs, setExpectedOutputs] = useState<(number | number[])[]>(Array(outputNodes.length).fill(0));
+  const [outputs, setOutputs] = useState<(number | number[])[] | null>(null);
+  
   const [isRunning, setIsRunning] = useState(false);
   const [isRunningTest, setIsRunningTest] = useState(false);
   const [testResult, setTestResult] = useState<{ loss: number; sampleCount: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   
+  // Track editing state for inputs and expected outputs
+  // Key: `${type}-${colIndex}` where type is 'input' or 'expected'
+  const [editingCell, setEditingCell] = useState<{
+    type: 'input' | 'expected';
+    colIndex: number;
+    value: string;
+  } | null>(null);
+
+  // Reset when nodes change
   React.useEffect(() => {
-    setInputs(Array(inputNodes.length).fill(0));
-    setExpectedOutputs(Array(outputNodes.length).fill(0));
+    // Only reset if length changed to avoid clearing user input on minor updates
+    if (inputs.length !== inputNodes.length) {
+        setInputs(inputNodes.map(node => {
+             const data = neuronData?.[node.id] || (node.data as any);
+             const isSequence = data.isSequence ?? data.dataMode === 'sequence';
+             const inputType = data.inputType || 'scalar';
+             const len = isSequence ? (data.sequenceLength || 1) : 1;
+             const dim = inputType === 'vector' ? (data.featureCount || 1) : 1;
+             const size = len * dim;
+             return size > 1 ? Array(size).fill(0) : 0;
+        }));
+    }
+    if (expectedOutputs.length !== outputNodes.length) {
+        setExpectedOutputs(Array(outputNodes.length).fill(0));
+    }
     setOutputs(null);
   }, [inputNodes.length, outputNodes.length]);
 
@@ -77,64 +167,107 @@ export default function InferenceTab() {
           await ensureModelExists();
         } catch (error) {
           console.error('InferenceTab: Failed to auto-rebuild model:', error);
-          // Don't throw here, just log the error
         }
       }
     };
 
     rebuildModelIfNeeded();
-  }, [model, savedModelWeights, nodes, edges, neuronData]); // Include dependencies
+  }, [model, savedModelWeights, nodes, edges, neuronData]);
   
-  const handleInputChange = (index: number, value: number) => {
-    const newInputs = [...inputs];
-    newInputs[index] = value;
-    setInputs(newInputs);
-  };
-  
-  const handleExpectedOutputChange = (index: number, value: number) => {
-    const newExpected = [...expectedOutputs];
-    newExpected[index] = value;
-    setExpectedOutputs(newExpected);
-  };
-  
-  const ensureModelExists = async (): Promise<tf.Sequential> => {
+  const ensureModelExists = async (): Promise<tf.LayersModel> => {
     if (model) {
       return model;
     }
-
-    // Try to rebuild model from saved weights
     if (savedModelWeights) {
       try {
         const { buildModelFromGraph } = await import('../lib/tensorflow/modelBuilder');
-
-        // Transform neuronData to the format expected by buildModelFromGraph
-        const activationData: Record<string, { activation: ActivationFunction }> = {};
-        Object.keys(neuronData).forEach(nodeId => {
-          activationData[nodeId] = { activation: neuronData[nodeId].activation };
-        });
-
-        // buildModelFromGraph will automatically load saved weights if they exist
-        const rebuiltModel = await buildModelFromGraph(nodes, edges, activationData);
-
-        // Compile the model for inference (needed even though we're not training)
+        const rebuiltModel = await buildModelFromGraph(nodes, edges, neuronData);
         rebuiltModel.compile({
-          optimizer: 'adam', // Optimizer doesn't matter for inference
-          loss: 'meanSquaredError', // Loss function doesn't matter for inference
+          optimizer: 'adam',
+          loss: 'meanSquaredError',
         });
-
-        setModel(rebuiltModel);
+        setModel(rebuiltModel as any);
         return rebuiltModel;
       } catch (error) {
-        console.error('InferenceTab: Failed to rebuild model:', error);
-        throw new Error(`Failed to rebuild model from saved weights: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(`Failed to rebuild model: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-
     throw new Error('Model not trained yet. Please train the model first.');
   };
 
+  const handleCellChange = (type: 'input' | 'expected', colIndex: number, value: string) => {
+    setEditingCell({ type, colIndex, value });
+  };
+
+  const commitCellChange = () => {
+    if (!editingCell) return;
+    const { type, colIndex, value } = editingCell;
+    const cols = type === 'input' ? inputColumns : outputColumns;
+    const colDef = cols[colIndex];
+    const targetState = type === 'input' ? inputs : expectedOutputs;
+    const setTargetState = type === 'input' ? setInputs : setExpectedOutputs;
+
+    if (!colDef) return;
+
+    const { nodeIndex, subIndex } = colDef;
+    const parsedValue = value === '' || value === '-' ? 0 : parseFloat(value);
+    const finalValue = isNaN(parsedValue) ? 0 : parsedValue;
+
+    const newState = [...targetState];
+    const currentVal = newState[nodeIndex];
+
+    if (subIndex >= 0) {
+        // Array value
+        let arr = Array.isArray(currentVal) ? [...currentVal] : [];
+        // Ensure size
+        if (arr.length <= subIndex) {
+             // Pad if needed, though initialization should handle this
+             const newArr = Array(subIndex + 1).fill(0);
+             arr.forEach((v, i) => newArr[i] = v);
+             arr = newArr;
+        }
+        arr[subIndex] = finalValue;
+        newState[nodeIndex] = arr;
+    } else {
+        // Scalar value
+        newState[nodeIndex] = finalValue;
+    }
+
+    setTargetState(newState);
+    setEditingCell(null);
+  };
+
+  const getCellValue = (type: 'input' | 'expected' | 'actual', colIndex: number) => {
+    const cols = type === 'input' ? inputColumns : outputColumns;
+    const colDef = cols[colIndex];
+    if (!colDef) return '';
+
+    let source: (number | number[])[] | null = null;
+    if (type === 'input') source = inputs;
+    else if (type === 'expected') source = expectedOutputs;
+    else if (type === 'actual') source = outputs;
+
+    if (!source) return '';
+
+    const { nodeIndex, subIndex } = colDef;
+    const val = source[nodeIndex];
+
+    if (subIndex >= 0) {
+        if (Array.isArray(val) && val.length > subIndex) {
+            return val[subIndex];
+        }
+        return 0;
+    } else {
+        // Handle case where val is a single-element array (common from TFJS outputs)
+        if (Array.isArray(val) && val.length === 1 && typeof val[0] === 'number') {
+            return val[0];
+        }
+        return typeof val === 'number' ? val : 0;
+    }
+  };
+
   const handlePredict = async () => {
-    let inferenceModel: tf.Sequential;
+    let inferenceModel: tf.LayersModel;
     try {
       inferenceModel = await ensureModelExists();
     } catch (error) {
@@ -142,35 +275,46 @@ export default function InferenceTab() {
       return;
     }
     
-    if (inputs.length !== inputNodes.length) {
-      setError(`Expected ${inputNodes.length} inputs, got ${inputs.length}`);
-      return;
-    }
-    
     setError(null);
     setIsRunning(true);
 
     try {
-      // Sync store weights/biases to model before inference
-      // This ensures manual edits are reflected in predictions
-      await syncStoreToModel(inferenceModel);
-
-      const result = await runInference(inferenceModel, inputs);
+      // Note: We updated runInference to take inputNodes and neuronData
+      const result = await runInference(inferenceModel, inputs, inputNodes, neuronData);
       setOutputs(result);
       
-      // Calculate loss if expected outputs are provided
+      // Calculate loss if possible
+      // We need to flatten expected outputs and actual outputs to match structure for simple loss calc
+      // Or calculate element-wise.
+      // For now, let's use a simplified approach: flatten everything to scalar arrays and compare.
+      
       let loss: number | undefined;
-      const hasExpectedOutputs = expectedOutputs.some((v: number) => v !== 0) || expectedOutputs.length > 0;
-      if (hasExpectedOutputs && expectedOutputs.length === result.length) {
-        loss = calculateLoss(result, expectedOutputs, inferenceLossFunction);
+      
+      // Helper to flatten complex structure
+      const flatten = (arr: (number | number[])[]) => {
+         const flat: number[] = [];
+         arr.forEach(v => {
+             if (Array.isArray(v)) flat.push(...v);
+             else flat.push(v);
+         });
+         return flat;
+      };
+      
+      const flatPredicted = flatten(result);
+      const flatExpected = flatten(expectedOutputs);
+      
+      // Only calculate loss if we have some non-zero expected values
+      const hasExpected = expectedOutputs.some(v => (Array.isArray(v) ? v.some(x => x !== 0) : v !== 0));
+
+      if (hasExpected && flatPredicted.length === flatExpected.length) {
+          loss = calculateLoss(flatPredicted, flatExpected, inferenceLossFunction);
       }
       
-      // Add to history
       addInferenceHistory({
         type: 'prediction',
-        inputs: [...inputs],
-        outputs: [...result],
-        expectedOutputs: hasExpectedOutputs ? [...expectedOutputs] : undefined,
+        inputs: [...inputs] as any,
+        outputs: [...result] as any,
+        expectedOutputs: [...expectedOutputs] as any,
         loss: loss,
         lossFunction: inferenceLossFunction,
       });
@@ -182,7 +326,7 @@ export default function InferenceTab() {
   };
   
   const handleRunTest = async () => {
-    let inferenceModel: tf.Sequential;
+    let inferenceModel: tf.LayersModel;
     try {
       inferenceModel = await ensureModelExists();
     } catch (error) {
@@ -190,13 +334,8 @@ export default function InferenceTab() {
       return;
     }
     
-    if (!parsedDataset) {
-      setError('No dataset available. Please define a dataset first.');
-      return;
-    }
-    
-    if (!useDatasetSplit || !datasetIndices || datasetIndices.test.length === 0) {
-      setError('No test set available. Please enable dataset split and ensure test set is configured.');
+    if (!parsedDataset || !useDatasetSplit || !datasetIndices || datasetIndices.test.length === 0) {
+      setError('No test set available. Please configure dataset split.');
       return;
     }
     
@@ -205,13 +344,9 @@ export default function InferenceTab() {
     setTestResult(null);
     
     try {
-      // Sync store weights/biases to model before inference
-      await syncStoreToModel(inferenceModel);
-      
-      // Get test set data
       const testSplit = splitDataset(parsedDataset.inputs, parsedDataset.outputs, datasetIndices);
-      const testInputs = testSplit.test.inputs;
-      const testOutputs = testSplit.test.outputs;
+      const testInputs = testSplit.test.inputs as (number | number[])[][];
+      const testOutputs = testSplit.test.outputs as (number | number[])[][];
       
       if (testInputs.length === 0) {
         setError('Test set is empty.');
@@ -219,34 +354,66 @@ export default function InferenceTab() {
         return;
       }
       
-      // Run inference on all test samples and calculate losses
-      const losses: number[] = [];
-      
-      for (let i = 0; i < testInputs.length; i++) {
-        const predicted = await runInference(inferenceModel, testInputs[i]);
-        const expected = testOutputs[i];
-        
-        if (predicted.length === expected.length) {
-          const loss = calculateLoss(predicted, expected, inferenceLossFunction);
-          losses.push(loss);
-        }
+      // Construct tensors (borrowing logic from trainer/inference)
+      const inputTensors: tf.Tensor[] = [];
+      const outputTensors: tf.Tensor[] = [];
+      const numInputs = inferenceModel.inputs.length;
+      const numOutputs = inferenceModel.outputs.length;
+
+      for (let col = 0; col < numInputs; col++) {
+          const colData = testInputs.map(row => row[col]);
+          const node = inputNodes[col];
+          const data = neuronData[node.id] || (node.data as any);
+          const isSequence = data.isSequence ?? data.dataMode === 'sequence';
+          
+          // Check if colData[0] is array
+          if (Array.isArray(colData[0])) {
+             const tensor = tf.tensor(colData as number[][]);
+             if (isSequence && tensor.rank === 2) {
+                 inputTensors.push(tensor.expandDims(2));
+             } else {
+                 inputTensors.push(tensor);
+             }
+          } else {
+             inputTensors.push(tf.tensor2d(colData as number[], [colData.length, 1]));
+          }
       }
       
-      // Calculate average loss
-      const averageLoss = losses.reduce((sum, loss) => sum + loss, 0) / losses.length;
-      
-      setTestResult({
-        loss: averageLoss,
-        sampleCount: testInputs.length,
-      });
+      for (let col = 0; col < numOutputs; col++) {
+          const colData = testOutputs.map(row => row[col]);
+          // Assuming outputs are scalar for now, or simple logic
+           if (Array.isArray(colData[0])) {
+              outputTensors.push(tf.tensor(colData as number[][]).expandDims(2));
+          } else {
+              outputTensors.push(tf.tensor2d(colData as number[], [colData.length, 1]));
+          }
+      }
 
-      // Add to history
+      const evaluation = inferenceModel.evaluate(
+        inputTensors as any,
+        outputTensors as any,
+        { batchSize: 32 }
+      );
+      
+      let loss: number;
+      if (Array.isArray(evaluation)) {
+        loss = (await evaluation[0].array()) as number;
+        evaluation.forEach(t => t.dispose());
+      } else {
+        loss = (await evaluation.array()) as number;
+        evaluation.dispose();
+      }
+      
+      inputTensors.forEach(t => t.dispose());
+      outputTensors.forEach(t => t.dispose());
+      
+      setTestResult({ loss, sampleCount: testInputs.length });
+
       addInferenceHistory({
         type: 'testEvaluation',
-        averageLoss: averageLoss,
+        averageLoss: loss,
         sampleCount: testInputs.length,
         lossFunction: inferenceLossFunction,
-        individualLosses: losses,
       });
     } catch (err: any) {
       setError(err.message || 'Test evaluation failed');
@@ -255,7 +422,6 @@ export default function InferenceTab() {
     }
   };
   
-  // Check if test set is available
   const hasTestSet = useDatasetSplit && datasetIndices && datasetIndices.test.length > 0 && parsedDataset !== null;
   
   if (inputNodes.length === 0) {
@@ -267,229 +433,195 @@ export default function InferenceTab() {
   }
   
   return (
-    <div className="p-4 space-y-4">
+    <div className="p-4 space-y-6">
       <div>
         <h2 className="text-lg font-semibold mb-2 text-black">Inference</h2>
         <div className="text-sm text-black mb-4">
-          Enter input values and run prediction
+          Enter input values manually to test the network.
         </div>
       </div>
       
+      {/* Input Grid */}
       <div>
-        <label className="block text-sm font-medium mb-2 text-black">Input Values</label>
-        <div className="space-y-2">
-          {inputNodes.map((node, index) => (
-            <div key={node.id}>
-              <label className="block text-xs text-black mb-1">
-                Input {index + 1}:
-              </label>
-              <Input
-                value={inputs[index]}
-                onChange={(value) => handleInputChange(index, value)}
-                step="0.001"
-              />
+        <label className="block text-sm font-medium mb-2 text-black">Inputs</label>
+        <div className="overflow-x-auto border-2 border-gray-500 bg-white">
+            <div className="flex">
+                {inputColumns.map((col, idx) => (
+                    <div key={idx} className="flex-1 min-w-[80px]">
+                        <div className="bg-gray-100 px-3 py-2 border-b-2 border-r-2 border-gray-300 text-xs font-medium text-black last:border-r-0">
+                             <span className="border-b border-purple-500 border-b-[1.5px]">
+                                <ArrowDown className="w-3 h-3 inline mr-1 text-black align-text-bottom" />
+                                {col.header}
+                             </span>
+                        </div>
+                        <div className="p-0 border-r-2 border-gray-200 last:border-r-0">
+                            <input
+                                type="number"
+                                className="w-full px-3 py-2 border-0 text-sm font-mono focus:outline-none focus:bg-blue-50 text-black"
+                                value={editingCell?.type === 'input' && editingCell?.colIndex === idx ? editingCell.value : getCellValue('input', idx)}
+                                onChange={(e) => handleCellChange('input', idx, e.target.value)}
+                                onBlur={commitCellChange}
+                                onKeyDown={(e) => { if(e.key === 'Enter') commitCellChange(); }}
+                            />
+                        </div>
+                    </div>
+                ))}
             </div>
-          ))}
         </div>
       </div>
       
+      {/* Expected Output Grid */}
       <div>
-        <label className="block text-sm font-medium mb-2 text-black">Expected Outputs (Optional, for loss calculation)</label>
-        <div className="space-y-2">
-          {outputNodes.map((node, index) => (
-            <div key={node.id}>
-              <label className="block text-xs text-black mb-1">
-                Expected Output {index + 1}:
-              </label>
-              <Input
-                value={expectedOutputs[index]}
-                onChange={(value) => handleExpectedOutputChange(index, value)}
-                step="0.001"
-              />
+        <label className="block text-sm font-medium mb-2 text-black">Expected Outputs <span className="text-gray-500 font-normal">(Optional)</span></label>
+        <div className="overflow-x-auto border-2 border-gray-500 bg-white">
+            <div className="flex">
+                {outputColumns.map((col, idx) => (
+                    <div key={idx} className="flex-1 min-w-[80px]">
+                        <div className="bg-gray-100 px-3 py-2 border-b-2 border-r-2 border-gray-300 text-xs font-medium text-black last:border-r-0">
+                             <span className="border-b border-blue-500 border-b-[1.5px]">
+                                <ArrowUp className="w-3 h-3 inline mr-1 text-black align-text-bottom" />
+                                {col.header}
+                             </span>
+                        </div>
+                        <div className="p-0 border-r-2 border-gray-200 last:border-r-0">
+                            <input
+                                type="number"
+                                className="w-full px-3 py-2 border-0 text-sm font-mono focus:outline-none focus:bg-blue-50 text-black"
+                                value={editingCell?.type === 'expected' && editingCell?.colIndex === idx ? editingCell.value : getCellValue('expected', idx)}
+                                onChange={(e) => handleCellChange('expected', idx, e.target.value)}
+                                onBlur={commitCellChange}
+                                onKeyDown={(e) => { if(e.key === 'Enter') commitCellChange(); }}
+                            />
+                        </div>
+                    </div>
+                ))}
             </div>
-          ))}
         </div>
       </div>
-      
+
       <div>
-        <label className="block text-sm font-medium mb-2 text-black">Loss Function</label>
-        <DropdownMenu
-          trigger={
+        <div className="flex items-center gap-4 mb-4">
             <Button
-              variant="gray"
-              textAlign="left"
-              fullWidth={true}
-              icon={
-                inferenceLossFunction === 'mse' ? <MSEIcon className="w-4 h-4" /> :
-                inferenceLossFunction === 'mae' ? <MAEIcon className="w-4 h-4" /> :
-                null
-              }
+                onClick={handlePredict}
+                disabled={isRunning || isRunningTest || !model}
+                variant="green"
+                textAlign="center"
+                fullWidth={false}
+                icon={<Play className="w-4 h-4" />}
             >
-              {inferenceLossFunction === 'mse' ? 'Mean Squared Error (MSE)' :
-               inferenceLossFunction === 'squaredError' ? 'Squared Error' :
-               'Mean Absolute Error (MAE)'}
+                {isRunning ? 'Running...' : 'Run Prediction'}
             </Button>
-          }
-          items={[
-            {
-              label: 'Mean Squared Error (MSE)',
-              onClick: () => setInferenceLossFunction('mse'),
-              active: inferenceLossFunction === 'mse',
-              showCheckmark: false,
-              icon: <MSEIcon className="w-8 h-8" />,
-              description: 'MSE = (1/n) Σ(yᵢ - ŷᵢ)²',
-            },
-            {
-              label: 'Squared Error',
-              onClick: () => setInferenceLossFunction('squaredError'),
-              active: inferenceLossFunction === 'squaredError',
-              showCheckmark: false,
-              description: 'SE = Σ(yᵢ - ŷᵢ)² (sum, not mean)',
-            },
-            {
-              label: 'Mean Absolute Error (MAE)',
-              onClick: () => setInferenceLossFunction('mae'),
-              active: inferenceLossFunction === 'mae',
-              showCheckmark: false,
-              icon: <MAEIcon className="w-8 h-8" />,
-              description: 'MAE = (1/n) Σ|yᵢ - ŷᵢ|',
-            },
-          ]}
-          position="bottom"
-          align="start"
-          menuClassName="w-full"
-          containerClassName="w-full"
-        />
-      </div>
-      
-      {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded text-sm text-red-800">
-          {error}
+            
+             <div className="flex items-center gap-2">
+                <span className="text-sm text-black">Loss Function:</span>
+                <DropdownMenu
+                    trigger={
+                        <button className="text-xs font-medium px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded border border-gray-300 text-black">
+                            {inferenceLossFunction === 'mse' ? 'MSE' : inferenceLossFunction === 'mae' ? 'MAE' : 'SE'}
+                        </button>
+                    }
+                    items={[
+                        { label: 'Mean Squared Error', onClick: () => setInferenceLossFunction('mse') },
+                        { label: 'Mean Absolute Error', onClick: () => setInferenceLossFunction('mae') },
+                        { label: 'Squared Error', onClick: () => setInferenceLossFunction('squaredError') },
+                    ]}
+                />
+            </div>
         </div>
-      )}
-      
-      <div className="space-y-2">
-        <Button
-          onClick={handlePredict}
-          disabled={isRunning || isRunningTest || !model}
-          variant="green"
-          textAlign="center"
-          fullWidth={true}
-          icon={<Play className="w-4 h-4" />}
-        >
-          {isRunning ? 'Running...' : 'Run Prediction'}
-        </Button>
-        
-        {hasTestSet && (
-          <Button
-            onClick={handleRunTest}
-            disabled={isRunning || isRunningTest || !model}
-            variant="blue"
-            textAlign="center"
-            fullWidth={true}
-            icon={<TestTube className="w-4 h-4" />}
-          >
-            {isRunningTest ? 'Evaluating...' : `Run Test (${datasetIndices?.test.length || 0})`}
-          </Button>
+
+        {error && (
+            <div className="p-3 mb-4 bg-red-50 border border-red-200 rounded text-sm text-red-800">
+            {error}
+            </div>
         )}
       </div>
       
-      {testResult !== null && (
+      {/* Predicted Output Display */}
+      {outputs && (
         <div>
-          <h3 className="text-sm font-medium mb-2 text-black">Test Set Evaluation</h3>
-          <div className="bg-white border-2 border-gray-500 p-3 space-y-2">
-            <div className="text-sm text-black">
-              <span className="text-gray-600">Test Loss ({inferenceLossFunction === 'mse' ? 'MSE' : inferenceLossFunction === 'squaredError' ? 'SE' : 'MAE'}):</span>{' '}
-              <span className="font-mono font-semibold">{testResult.loss.toFixed(6)}</span>
-            </div>
-            <div className="text-xs text-gray-600">
-              Evaluated on {testResult.sampleCount} test sample{testResult.sampleCount !== 1 ? 's' : ''}
-            </div>
-          </div>
-        </div>
-      )}
-      
-      {outputs !== null && (
-        <div>
-          <h3 className="text-sm font-medium mb-2 text-black">Output</h3>
-          <div className="bg-white border-2 border-gray-500 p-3 space-y-2">
-            {outputs.map((output, index) => (
-              <div key={index} className="text-sm text-black">
-                Output {index + 1}: <span className="font-mono font-semibold">{output.toFixed(6)}</span>
-              </div>
-            ))}
-            {expectedOutputs.some(v => v !== 0) && expectedOutputs.length === outputs.length && (
-              <>
-                <hr className="border-gray-300" />
-                <div className="text-sm text-black">
-                  <span className="text-gray-600">
-                    {inferenceLossFunction === 'mse' ? 'Mean Squared Error (MSE)' :
-                     inferenceLossFunction === 'squaredError' ? 'Squared Error (SE)' :
-                     'Mean Absolute Error (MAE)'}:
-                  </span>{' '}
-                  <span className="font-mono font-semibold">
-                    {calculateLoss(outputs, expectedOutputs, inferenceLossFunction).toFixed(6)}
-                  </span>
+             <h3 className="text-sm font-medium mb-2 text-black">Predicted Output</h3>
+             <div className="overflow-x-auto border-2 border-gray-500 bg-white mb-4">
+                <div className="flex">
+                    {outputColumns.map((col, idx) => (
+                        <div key={idx} className="flex-1 min-w-[80px]">
+                            <div className="bg-gray-100 px-3 py-2 border-b-2 border-r-2 border-gray-300 text-xs font-medium text-black last:border-r-0">
+                                {col.header}
+                            </div>
+                            <div className="px-3 py-2 border-r-2 border-gray-200 last:border-r-0 text-sm font-mono font-bold text-black">
+                                {Number(getCellValue('actual', idx)).toFixed(5)}
+                            </div>
+                        </div>
+                    ))}
                 </div>
-              </>
-            )}
-          </div>
+            </div>
+            
+            {/* Loss Display */}
+             {inferenceHistory.length > 0 && (() => {
+                const lastEntry = inferenceHistory[inferenceHistory.length - 1];
+                if (lastEntry.type !== 'prediction') return null;
+                
+                return (
+                    <div className="text-sm text-black mt-2">
+                        {lastEntry.loss !== undefined ? (
+                            <>Loss: <span className="font-mono font-bold">{lastEntry.loss.toFixed(6)}</span></>
+                        ) : (
+                            <span className="text-gray-500 italic">Cannot calculate loss without expected output</span>
+                        )}
+                    </div>
+                );
+             })()}
         </div>
       )}
       
-      {inferenceHistory.length > 0 && (
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-sm font-medium text-black">Inference History</h3>
+      {/* Test Set Button */}
+      {hasTestSet && (
+         <div className="pt-4 border-t border-gray-200">
             <Button
-              onClick={clearInferenceHistory}
-              variant="red"
-              textAlign="center"
-              fullWidth={false}
-              icon={<Trash2 className="w-4 h-4" />}
+                onClick={handleRunTest}
+                disabled={isRunning || isRunningTest || !model}
+                variant="blue"
+                textAlign="center"
+                fullWidth={false}
+                icon={<TestTube className="w-4 h-4" />}
             >
-              Clear
+                {isRunningTest ? 'Evaluating...' : `Evaluate on Test Set (${datasetIndices?.test.length || 0} samples)`}
             </Button>
-          </div>
-          <div className="bg-white border-2 border-gray-500 p-3 space-y-3 max-h-96 overflow-y-auto">
-            {inferenceHistory.slice().reverse().map((entry) => (
-              <div key={entry.id} className="border-b border-gray-300 pb-2 last:border-b-0 last:pb-0">
-                {entry.type === 'prediction' ? (
-                  <>
-                    <div className="text-xs text-black font-mono">
-                      <span className="text-gray-600">Input:</span> [{entry.inputs.map(v => v.toFixed(3)).join(', ')}]
-                      {' → '}
-                      <span className="text-gray-600">Output:</span> [{entry.outputs.map(v => v.toFixed(3)).join(', ')}]
-                    </div>
-                    {entry.loss !== undefined && (
-                      <div className="text-xs text-black mt-1">
-                        <span className="text-gray-600">Loss ({entry.lossFunction === 'mse' ? 'MSE' : entry.lossFunction === 'squaredError' ? 'SE' : 'MAE'}):</span>{' '}
-                        <span className="font-mono font-semibold">{entry.loss.toFixed(6)}</span>
-                      </div>
-                    )}
-                  </>
-                ) : entry.type === 'testEvaluation' ? (
-                  <>
-                    <div className="text-xs text-black font-mono">
-                      <span className="text-blue-600 font-semibold">Test Evaluation</span>
-                      {' - '}
-                      <span className="text-gray-600">Average Loss ({entry.lossFunction === 'mse' ? 'MSE' : entry.lossFunction === 'squaredError' ? 'SE' : 'MAE'}):</span>{' '}
-                      <span className="font-mono font-semibold">{entry.averageLoss.toFixed(6)}</span>
-                    </div>
-                    <div className="text-xs text-gray-600 mt-1">
-                      Evaluated on {entry.sampleCount} test sample{entry.sampleCount !== 1 ? 's' : ''}
-                    </div>
-                  </>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </div>
+            
+            {testResult && (
+                <div className="mt-3 p-3 bg-white border-2 border-gray-500 rounded-none text-sm text-black">
+                    Test Loss ({inferenceLossFunction.toUpperCase()}): <span className="font-mono font-bold">{testResult.loss.toFixed(6)}</span>
+                </div>
+            )}
+         </div>
       )}
-      
-      {!model && (
-        <div className="p-3 bg-yellow-50 border border-yellow-200 rounded text-sm text-yellow-800">
-          Unable to load model. Please check the Training tab for any issues.
+
+      {/* History */}
+      {inferenceHistory.length > 0 && (
+        <div className="pt-4 border-t border-gray-200">
+           <div className="flex items-center justify-between mb-2">
+            <h3 className="text-sm font-medium text-black">History</h3>
+            <button onClick={clearInferenceHistory} className="text-xs text-red-600 hover:underline">Clear</button>
+           </div>
+           <div className="space-y-2 max-h-60 overflow-y-auto text-xs">
+               {inferenceHistory.slice().reverse().map(entry => (
+                   <div key={entry.id} className="border-b pb-2">
+                       {entry.type === 'prediction' ? (
+                           <div>
+                               <div className="font-mono text-gray-600 mb-1">
+                                   Input: [{entry.inputs.map(v => Array.isArray(v) ? JSON.stringify(v) : v.toFixed(2)).join(', ')}]
+                               </div>
+                               <div className="font-mono text-black">
+                                   Output: [{entry.outputs.map(v => Array.isArray(v) ? JSON.stringify(v) : v.toFixed(2)).join(', ')}]
+                               </div>
+                           </div>
+                       ) : (
+                           <div className="text-black font-mono">
+                               Test Eval: Loss {entry.averageLoss.toFixed(5)}
+                           </div>
+                       )}
+                   </div>
+               ))}
+           </div>
         </div>
       )}
     </div>

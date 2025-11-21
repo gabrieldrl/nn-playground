@@ -8,6 +8,8 @@ interface InputProps {
   onBlur?: () => void;
   disabled?: boolean;
   step?: string;
+  min?: number;
+  max?: number;
   className?: string;
   placeholder?: string;
 }
@@ -18,6 +20,8 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(({
   onBlur,
   disabled = false,
   step = '0.001',
+  min,
+  max,
   className = '',
   placeholder,
 }, ref) => {
@@ -39,6 +43,9 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(({
     
     const numValue = parseFloat(inputValue);
     if (!isNaN(numValue)) {
+      // Validate limits if provided
+      if (min !== undefined && numValue < min) return;
+      if (max !== undefined && numValue > max) return;
       onChange(numValue);
     }
   };

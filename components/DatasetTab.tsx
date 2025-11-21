@@ -24,6 +24,7 @@ export default function DatasetTab() {
     setUseDatasetSplit,
     calculateDatasetIndices,
     shuffleDataset,
+    neuronData,
   } = useNeuralNetworkStore();
   
   // Count input and output neurons
@@ -34,24 +35,101 @@ export default function DatasetTab() {
   const canDefineDataset = inputNodes.length > 0 && outputNodes.length > 0;
   
   
-  // Parse CSV data into table format
-  const parseCsvToTable = (csv: string): number[][] => {
+  // Parse CSV data into table format with support for arrays
+  const parseCsvToTable = (csv: string): (number | number[])[][] => {
     if (!csv.trim()) return [];
     
     const lines = csv.trim().split('\n').filter(line => line.trim());
-    const table: number[][] = [];
+    const table: (number | number[])[][] = [];
     
     for (const line of lines) {
-      const values = line.split(',').map(v => {
-        const trimmed = v.trim();
-        return trimmed === '' ? 0 : parseFloat(trimmed);
-      });
+      // Smart splitting that respects brackets
+      const values: (number | number[])[] = [];
+      let current = '';
+      let inArray = false;
+      
+      for (let i = 0; i < line.length; i++) {
+        const char = line[i];
+        if (char === '[') {
+          inArray = true;
+          current += char;
+        } else if (char === ']') {
+          inArray = false;
+          current += char;
+        } else if (char === ',' && !inArray) {
+          if (current.trim().startsWith('[')) {
+            try {
+              values.push(JSON.parse(current.trim()));
+            } catch {
+              values.push(0);
+            }
+          } else {
+            const val = parseFloat(current.trim());
+            values.push(isNaN(val) ? 0 : val);
+          }
+          current = '';
+        } else {
+          current += char;
+        }
+      }
+      
+      // Push last value
+      if (current.trim().startsWith('[')) {
+        try {
+          values.push(JSON.parse(current.trim()));
+        } catch {
+          values.push(0);
+        }
+      } else {
+        const val = parseFloat(current.trim());
+        values.push(isNaN(val) ? 0 : val);
+      }
       
       // Pad or truncate to match expected length
       const expectedLength = inputNodes.length + outputNodes.length;
-      const row = Array(expectedLength).fill(0).map((_, i) => 
-        values[i] !== undefined && !isNaN(values[i]) ? values[i] : 0
-      );
+      const row = Array(expectedLength).fill(0).map((_, i) => {
+        // If the node expects a vector/sequence, we should initialize it as an array of zeros
+        // Check if it's an input node
+        if (i < inputNodes.length) {
+            const node = inputNodes[i];
+            const data = neuronData?.[node.id] || (node.data as any);
+            const isSequence = data.isSequence ?? data.dataMode === 'sequence';
+            const inputType = data.inputType || 'scalar';
+            const len = isSequence ? (data.sequenceLength || 1) : 1;
+            const dim = inputType === 'vector' ? (data.featureCount || 1) : 1;
+            const totalSize = len * dim;
+            
+            // If incoming value is already an array, use it (and pad/truncate?)
+            // If incoming value is scalar, maybe wrap it?
+            // Or if we are parsing a flat CSV line that doesn't have brackets?
+            // Current parseCsvToTable splits by commas (and brackets).
+            
+            const val = values[i];
+            if (Array.isArray(val)) {
+                // It's already an array, just ensure size
+                if (val.length !== totalSize) {
+                    // Resize logic
+                    if (val.length < totalSize) return [...val, ...Array(totalSize - val.length).fill(0)];
+                    return val.slice(0, totalSize);
+                }
+                return val;
+            } else {
+                // Scalar value for a vector/sequence node?
+                if (totalSize > 1) {
+                    // Initialize array with this value (broadcast? or just first element?)
+                    const arr = Array(totalSize).fill(0);
+                    if (val !== undefined) arr[0] = val;
+                    return arr;
+                }
+                return val !== undefined ? val : 0;
+            }
+        } else {
+            // Output node
+            const val = values[i];
+            // Simplified logic for outputs (similar check could be added)
+            return val !== undefined ? val : 0;
+        }
+      });
       
       table.push(row);
     }
@@ -60,12 +138,14 @@ export default function DatasetTab() {
   };
   
   // Convert table back to CSV
-  const tableToCsv = (table: number[][]): string => {
-    return table.map(row => row.join(',')).join('\n');
+  const tableToCsv = (table: (number | number[])[][]): string => {
+    return table.map(row => 
+      row.map(val => Array.isArray(val) ? JSON.stringify(val) : val).join(',')
+    ).join('\n');
   };
   
   // Initialize table state from CSV
-  const [tableData, setTableData] = useState<number[][]>(() => {
+  const [tableData, setTableData] = useState<(number | number[])[][]>(() => {
     const parsed = parseCsvToTable(csvData);
     const expectedLength = inputNodes.length + outputNodes.length;
     if (expectedLength === 0) return [];
@@ -82,14 +162,14 @@ export default function DatasetTab() {
     
     if (!datasetIndices) {
       // If no indices stored, calculate them
-      const totalRows = tableData.filter(row => row.some(v => v !== 0)).length;
+      const totalRows = tableData.filter(row => row.some(v => (Array.isArray(v) ? v.length > 0 : v !== 0))).length;
       if (totalRows === 0) return () => 'train' as DatasetType;
       
       const trainEnd = Math.floor((datasetSplit.train / 100) * totalRows);
       const validationEnd = trainEnd + Math.floor((datasetSplit.validation / 100) * totalRows);
       
       return (rowIndex: number): DatasetType => {
-        const nonEmptyRowIndex = tableData.slice(0, rowIndex + 1).filter(row => row.some(v => v !== 0)).length - 1;
+        const nonEmptyRowIndex = tableData.slice(0, rowIndex + 1).filter(row => row.some(v => (Array.isArray(v) ? v.length > 0 : v !== 0))).length - 1;
         
         if (nonEmptyRowIndex < trainEnd) return 'train';
         if (nonEmptyRowIndex < validationEnd) return 'validation';
@@ -102,7 +182,7 @@ export default function DatasetTab() {
       // Get non-empty row indices
       const nonEmptyIndices: number[] = [];
       tableData.forEach((row, idx) => {
-        if (row.some(v => v !== 0)) {
+        if (row.some(v => (Array.isArray(v) ? v.length > 0 : v !== 0))) {
           nonEmptyIndices.push(idx);
         }
       });
@@ -202,7 +282,7 @@ export default function DatasetTab() {
       // Initialize with one empty row if no data exists
       setTableData([[...Array(expectedLength).fill(0)]]);
     }
-  }, [csvData, inputNodes.length, outputNodes.length]);
+  }, [csvData, inputNodes.length, outputNodes.length, neuronData]);
   
   // Update table when network structure changes
   useEffect(() => {
@@ -218,7 +298,51 @@ export default function DatasetTab() {
         const newRow = Array(expectedLength).fill(0);
         row.forEach((val, idx) => {
           if (idx < expectedLength) {
-            newRow[idx] = val;
+             // If the target node is now a sequence/vector, we might need to convert scalar to array
+             // or array to resized array.
+             let newVal = val;
+             
+             // Get node definition
+             let node;
+             let isInput = true;
+             if (idx < inputNodes.length) {
+                 node = inputNodes[idx];
+             } else {
+                 node = outputNodes[idx - inputNodes.length];
+                 isInput = false;
+             }
+             
+             const data = neuronData?.[node.id] || (node.data as any);
+             const isSequence = data.isSequence ?? data.dataMode === 'sequence';
+             const inputType = data.inputType || 'scalar';
+             const len = isSequence ? (data.sequenceLength || 1) : 1;
+             const dim = inputType === 'vector' ? (data.featureCount || 1) : 1;
+             const totalSize = len * dim;
+             
+             if (totalSize > 1) {
+                 // Expecting array
+                 if (Array.isArray(val)) {
+                     // Resize if needed
+                     if (val.length !== totalSize) {
+                         const arr = Array(totalSize).fill(0);
+                         val.forEach((v, i) => { if(i < totalSize) arr[i] = v; });
+                         newVal = arr;
+                     }
+                 } else {
+                     // Convert scalar to array (broadcast or first element?)
+                     // Usually initialized to 0s
+                     const arr = Array(totalSize).fill(0);
+                     if (val !== undefined && typeof val === 'number') arr[0] = val;
+                     newVal = arr;
+                 }
+             } else {
+                 // Expecting scalar
+                 if (Array.isArray(val)) {
+                     newVal = val[0] || 0;
+                 }
+             }
+
+            newRow[idx] = newVal;
           }
         });
         return newRow;
@@ -226,7 +350,7 @@ export default function DatasetTab() {
       
       return updatedTable;
     });
-  }, [inputNodes.length, outputNodes.length]);
+  }, [inputNodes.length, outputNodes.length, neuronData]);
   
   // Sync table data to CSV when it changes
   useEffect(() => {
@@ -237,7 +361,7 @@ export default function DatasetTab() {
     
     // Parse and update parsed dataset
     if (tableData.length > 0 && inputNodes.length > 0 && outputNodes.length > 0) {
-      const parsed: { inputs: number[][]; outputs: number[][] } = {
+      const parsed: { inputs: (number | number[])[][]; outputs: (number | number[])[][] } = {
         inputs: [],
         outputs: [],
       };
@@ -247,7 +371,7 @@ export default function DatasetTab() {
         const outputs = row.slice(inputNodes.length);
         
         // Only add if row has valid data
-        if (inputs.some(v => v !== 0) || outputs.some(v => v !== 0)) {
+        if (inputs.some(v => (Array.isArray(v) ? v.length > 0 : v !== 0)) || outputs.some(v => (Array.isArray(v) ? v.length > 0 : v !== 0))) {
           parsed.inputs.push(inputs);
           parsed.outputs.push(outputs);
         }
@@ -263,38 +387,212 @@ export default function DatasetTab() {
     }
   }, [tableData, inputNodes.length, outputNodes.length]);
   
-  const handleCellChange = (rowIndex: number, colIndex: number, value: number) => {
+  // Calculate flat column structure for rendering (sub-columns for sequences)
+  const columnStructure = useMemo(() => {
+    const structure: {
+      header: string;
+      nodeId: string;
+      nodeIndex: number; // Index in the row array
+      subIndex: number; // Index within the array value (or -1 for scalar)
+      isInput: boolean;
+    }[] = [];
+
+    // Inputs
+    inputNodes.forEach((node, idx) => {
+      const data = neuronData?.[node.id] || (node.data as any);
+      
+      // Get explicit shape from neuron data (using new properties with fallbacks)
+      const isSequence = data.isSequence ?? data.dataMode === 'sequence';
+      const inputType = data.inputType || 'scalar';
+      
+      const sequenceLength = isSequence ? (data.sequenceLength || 1) : 1;
+      const vectorSize = inputType === 'vector' ? (data.featureCount || 1) : 1;
+
+      // Generate columns: Outer loop = Time Steps, Inner loop = Vector Features
+      // Naming convention: 
+      // Scalar: node[t]
+      // Vector: node[t][f]
+      // Static Vector: node[f]
+      
+      for (let t = 0; t < sequenceLength; t++) {
+        for (let f = 0; f < vectorSize; f++) {
+            let header = node.id;
+            
+            if (isSequence) {
+                header += `[t=${t}]`;
+            }
+            
+            if (inputType === 'vector') {
+                header += `[f=${f}]`;
+            }
+            
+            structure.push({
+                header,
+                nodeId: node.id,
+                nodeIndex: idx,
+                // If vector or sequence, we treat the internal value as an array [t*dim + f]
+                // Wait, parseCsvToTable stores inputs as either number or number[] (for raw bracket input)
+                // But our table editing logic splits this into multiple columns.
+                // We need a consistent way to map Table Column -> internal structure.
+                
+                // Current parseCsvToTable logic:
+                // It splits the CSV line into values.
+                // It groups them into [Input1, Input2, Output1].
+                // Input1 might be a scalar OR an array (if the CSV had brackets).
+                
+                // PROPOSED CHANGE:
+                // We want the UI to present flat columns.
+                // But the internal `tableData` state stores it as row[nodeIndex] = value.
+                // Value can be number (scalar) or number[] (vector/sequence).
+                
+                // So, subIndex should map to the flattened index within that node's data array.
+                subIndex: (sequenceLength === 1 && vectorSize === 1) ? -1 : (t * vectorSize + f),
+                isInput: true
+            });
+        }
+      }
+    });
+
+    // Outputs
+    outputNodes.forEach((node, idx) => {
+      // Same logic for outputs (assuming they might be sequences/vectors too in future?)
+      // For now outputs are usually scalar [1] or static vector [N] (from Flatten)
+      // Let's check the output shape using our new inference tool?
+      // No, we can't call the hook inside callback easily.
+      // Let's rely on node.data for now.
+      // Outputs in this app are currently simple scalars usually.
+      // But if the output node follows a Recurrent node directly, it might be a sequence?
+      // Let's assume scalar output for now to match existing logic, 
+      // OR support simple sequence if defined on the node (which it isn't usually).
+      
+      // Existing logic supported sequence output if 'dataMode' was sequence.
+      const data = neuronData?.[node.id] || (node.data as any);
+      const isSequence = data.dataMode === 'sequence';
+      const length = isSequence ? (data.sequenceLength || 1) : 1;
+      const globalIdx = inputNodes.length + idx;
+
+      for (let i = 0; i < length; i++) {
+          structure.push({
+            header: isSequence ? `${node.id}[t=${i}]` : node.id,
+            nodeId: node.id,
+            nodeIndex: globalIdx,
+            subIndex: length > 1 ? i : -1,
+            isInput: false
+          });
+      }
+    });
+
+    return structure;
+  }, [inputNodes, outputNodes, neuronData]);
+
+  // Track cell editing state to allow typing strings before parsing
+  const [editingCell, setEditingCell] = useState<{
+    rowIndex: number;
+    colIndex: number;
+    value: string;
+  } | null>(null);
+
+  const handleCellChange = (rowIndex: number, visualColIndex: number, value: string) => {
+    // Just update the editing state
+    setEditingCell({ rowIndex, colIndex: visualColIndex, value });
+  };
+
+  const handleCellBlur = () => {
+    if (!editingCell) return;
+    
+    const { rowIndex, colIndex: visualColIndex, value } = editingCell;
+    const colDef = columnStructure[visualColIndex];
+    
+    // Commit to store
+    const { nodeIndex, subIndex } = colDef;
+
     const newTable = tableData.map((row, rIdx) => {
       if (rIdx === rowIndex) {
         const newRow = [...row];
-        newRow[colIndex] = value;
+        const currentValue = newRow[nodeIndex];
+        
+        const parsedValue = value === '' || value === '-' ? 0 : parseFloat(value);
+        const finalValue = isNaN(parsedValue) ? 0 : parsedValue;
+
+        if (subIndex >= 0) {
+          // Update array element
+          let arr = Array.isArray(currentValue) ? [...currentValue] : [];
+          
+          // Pad if needed
+          const maxSubIndex = columnStructure
+            .filter(c => c.nodeIndex === nodeIndex)
+            .reduce((max, c) => Math.max(max, c.subIndex), 0);
+            
+          if (arr.length <= maxSubIndex) {
+             const newArr = Array(maxSubIndex + 1).fill(0);
+             arr.forEach((v, i) => newArr[i] = v);
+             arr = newArr;
+          }
+          
+          arr[subIndex] = finalValue;
+          newRow[nodeIndex] = arr;
+        } else {
+          // Update scalar
+          newRow[nodeIndex] = finalValue;
+        }
         return newRow;
       }
       return row;
     });
+    
     setTableData(newTable);
+    setEditingCell(null);
   };
   
-  const isRowEmpty = (row: number[]): boolean => {
-    return row.every(val => val === 0);
+  const isRowEmpty = (row: (number | number[])[]): boolean => {
+    return row.every(val => (Array.isArray(val) ? val.length === 0 : val === 0));
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, rowIndex: number, colIndex: number) => {
-    const totalCols = inputNodes.length + outputNodes.length;
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, rowIndex: number, visualColIndex: number) => {
+    // const totalCols = inputNodes.length + outputNodes.length;
+    const totalCols = columnStructure.length; // Use visual columns count
     const input = e.currentTarget;
     const isEmpty = input.value === '' || input.value === '0';
     
+    // Commit on Enter
+    if (e.key === 'Enter') {
+      handleCellBlur();
+      // Move to next row same column
+      const nextRowIndex = rowIndex + 1;
+      if (nextRowIndex < tableData.length) {
+          setTimeout(() => {
+            const nextInput = document.querySelector(
+              `input[data-row="${nextRowIndex}"][data-col="${visualColIndex}"]`
+            ) as HTMLInputElement;
+            if (nextInput) {
+              nextInput.focus();
+              nextInput.select();
+            }
+          }, 0);
+      } else {
+          // Add new row logic could go here
+      }
+      return;
+    }
+
     if (e.key === 'Tab') {
       e.preventDefault();
       
-      const isLastCell = colIndex === totalCols - 1;
+      // Commit current value before moving
+      handleCellBlur();
+      
+      const isLastCell = visualColIndex === totalCols - 1;
       
       if (isLastCell) {
         // Move to first cell of next row, or create new row
         const nextRowIndex = rowIndex + 1;
         if (nextRowIndex >= tableData.length) {
           // Add new row
-          const newRow = Array(totalCols).fill(0);
+          // const newRow = Array(totalCols).fill(0); // Wait, totalCols here is visual.
+          // We need to construct a row matching the data structure (parsedDataset format)
+          const expectedLength = inputNodes.length + outputNodes.length;
+          const newRow = Array(expectedLength).fill(0);
+          
           setTableData([...tableData, newRow]);
           // Focus will be handled by useEffect after state update
           setTimeout(() => {
@@ -319,7 +617,7 @@ export default function DatasetTab() {
       } else {
         // Move to next cell
         const nextInput = document.querySelector(
-          `input[data-row="${rowIndex}"][data-col="${colIndex + 1}"]`
+          `input[data-row="${rowIndex}"][data-col="${visualColIndex + 1}"]`
         ) as HTMLInputElement;
         if (nextInput) {
           nextInput.focus();
@@ -327,26 +625,31 @@ export default function DatasetTab() {
         }
       }
     } else if (e.key === 'Backspace' && isEmpty) {
-      e.preventDefault();
+      // Handle backspace navigation/deletion
+      // Only prevent default if we are committing a deletion action
       
-      const isFirstCell = colIndex === 0;
+      // Commit before action? Maybe not needed for backspace navigation on empty cell.
+      
+      const isFirstCell = visualColIndex === 0;
       
       if (isFirstCell) {
+        // Row deletion logic...
         const currentRow = tableData[rowIndex];
         const shouldDeleteRow = isRowEmpty(currentRow) && tableData.length > 1;
         
         if (shouldDeleteRow) {
-          // Delete the current row (even if it's the first row)
+          e.preventDefault(); // Prevent backspace from navigating back in browser
           setTableData(prevTable => {
             const newTable = prevTable.filter((_, idx) => idx !== rowIndex);
+            const expectedLength = inputNodes.length + outputNodes.length;
             // Ensure at least one row exists
             if (newTable.length === 0) {
-              return [[...Array(totalCols).fill(0)]];
+              return [[...Array(expectedLength).fill(0)]];
             }
             return newTable;
           });
           
-          // Focus on last cell of previous row (or first row if we deleted the first row)
+          // Focus...
           setTimeout(() => {
             const targetRowIndex = rowIndex > 0 ? rowIndex - 1 : 0;
             const targetInput = document.querySelector(
@@ -358,7 +661,8 @@ export default function DatasetTab() {
             }
           }, 0);
         } else if (rowIndex > 0) {
-          // Move to previous row (only if not deleting and not at first row)
+           e.preventDefault();
+          // Move to previous row
           const prevRowIndex = rowIndex - 1;
           const prevInput = document.querySelector(
             `input[data-row="${prevRowIndex}"][data-col="${totalCols - 1}"]`
@@ -368,11 +672,11 @@ export default function DatasetTab() {
             prevInput.select();
           }
         }
-        // If at first cell of first row and row is not empty, do nothing
       } else {
+         e.preventDefault();
         // Move to previous cell in same row
         const prevInput = document.querySelector(
-          `input[data-row="${rowIndex}"][data-col="${colIndex - 1}"]`
+          `input[data-row="${rowIndex}"][data-col="${visualColIndex - 1}"]`
         ) as HTMLInputElement;
         if (prevInput) {
           prevInput.focus();
@@ -410,7 +714,7 @@ export default function DatasetTab() {
               </div>
           {tableData.length > 0 && (
             <div className="text-sm font-medium text-black border-2 border-gray-500 px-3 py-2 bg-white">
-              {tableData.filter(row => row.some(v => v !== 0)).length} sample{tableData.filter(row => row.some(v => v !== 0)).length !== 1 ? 's' : ''}
+              {tableData.filter(row => row.some(v => (Array.isArray(v) ? v.length > 0 : v !== 0))).length} sample{tableData.filter(row => row.some(v => (Array.isArray(v) ? v.length > 0 : v !== 0))).length !== 1 ? 's' : ''}
             </div>
           )}
         </div>
@@ -445,26 +749,20 @@ export default function DatasetTab() {
           <table className="w-full border-collapse">
             <thead>
               <tr className="bg-gray-50">
-                {inputNodes.map((node) => (
+                {columnStructure.map((col, index) => (
                   <th
-                    key={`input-${node.id}`}
+                    key={`${col.isInput ? 'input' : 'output'}-${col.nodeId}-${col.subIndex}`}
                     className="border-2 border-gray-500 px-3 py-2 text-xs font-medium text-black text-left"
                   >
-                    <span className="inline border-b border-purple-500 border-b-[1.5px]">
-                      <ArrowDown className="w-3 h-3 inline mr-1 text-black align-text-bottom" />
-                      {node.id}
-                    </span>{' '}Input
-                  </th>
-                ))}
-                {outputNodes.map((node) => (
-                  <th
-                    key={`output-${node.id}`}
-                    className="border-2 border-gray-500 px-3 py-2 text-xs font-medium text-black text-left"
-                  >
-                    <span className="inline border-b border-blue-500 border-b-[1.5px]">
-                      <ArrowUp className="w-3 h-3 inline mr-1 text-black align-text-bottom" />
-                      {node.id}
-                    </span>{' '}Output
+                    <span className={`inline border-b ${col.isInput ? 'border-purple-500' : 'border-blue-500'} border-b-[1.5px]`}>
+                      {col.isInput ? (
+                        <ArrowDown className="w-3 h-3 inline mr-1 text-black align-text-bottom" />
+                      ) : (
+                        <ArrowUp className="w-3 h-3 inline mr-1 text-black align-text-bottom" />
+                      )}
+                      {col.header}
+                    </span>{' '}
+                    {col.isInput ? 'Input' : 'Output'}
                   </th>
                 ))}
               </tr>
@@ -472,7 +770,7 @@ export default function DatasetTab() {
             <tbody>
               {tableData.map((row, rowIndex) => {
                 const datasetType = getRowDatasetType(rowIndex);
-                const isRowEmpty = row.every(v => v === 0);
+                const isRowEmpty = row.every(v => (Array.isArray(v) ? v.length === 0 : v === 0));
                 const bgColor = isRowEmpty || !useDatasetSplit
                   ? 'bg-white' 
                   : datasetType === 'train' 
@@ -483,47 +781,49 @@ export default function DatasetTab() {
                 
                 return (
                   <tr key={rowIndex} className={bgColor}>
-                    {row.map((value, colIndex) => (
-                    <td
-                      key={colIndex}
-                      className="border-2 border-gray-500 p-0"
-                    >
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={value === 0 ? '' : value}
-                        onChange={(e) => {
-                          const inputValue = e.target.value;
-                          if (inputValue === '' || inputValue === '-') {
-                            handleCellChange(rowIndex, colIndex, 0);
-                            return;
-                          }
-                          const numValue = parseFloat(inputValue);
-                          if (!isNaN(numValue)) {
-                            handleCellChange(rowIndex, colIndex, numValue);
-                          }
-                        }}
-                        onBlur={(e) => {
-                          const inputValue = e.target.value;
-                          if (inputValue === '' || inputValue === '-') {
-                            handleCellChange(rowIndex, colIndex, 0);
-                          } else {
-                            const numValue = parseFloat(inputValue);
-                            if (isNaN(numValue)) {
-                              handleCellChange(rowIndex, colIndex, 0);
-                            }
-                          }
-                        }}
-                        onKeyDown={(e) => handleKeyDown(e, rowIndex, colIndex)}
-                        data-row={rowIndex}
-                        data-col={colIndex}
-                        className={`w-full px-3 py-2 border-0 text-black text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                          isRowEmpty ? 'bg-white' : 'bg-transparent'
-                        }`}
-                        placeholder="0"
-                      />
-                    </td>
-                    ))}
+                    {columnStructure.map((col, visualColIndex) => {
+                      const { nodeIndex, subIndex } = col;
+                      // Extract value
+                      const rawValue = row[nodeIndex];
+                      let displayValue: number = 0;
+                      
+                      if (subIndex >= 0) {
+                        if (Array.isArray(rawValue) && rawValue.length > subIndex) {
+                          displayValue = rawValue[subIndex] as number;
+                        } else {
+                          displayValue = 0;
+                        }
+                      } else {
+                        displayValue = typeof rawValue === 'number' ? rawValue : 0;
+                      }
+                      
+                      // Check if currently editing this cell
+                      const isEditing = editingCell?.rowIndex === rowIndex && editingCell?.colIndex === visualColIndex;
+                      // Always show 0 if value is 0, don't rely on placeholder
+                      const inputValue = isEditing ? editingCell.value : String(displayValue);
+
+                      return (
+                        <td
+                          key={visualColIndex}
+                          className="border-2 border-gray-500 p-0"
+                        >
+                          <input
+                            type="text"
+                            inputMode="text"
+                            value={inputValue}
+                            onChange={(e) => handleCellChange(rowIndex, visualColIndex, e.target.value)}
+                            onBlur={handleCellBlur}
+                            onKeyDown={(e) => handleKeyDown(e, rowIndex, visualColIndex)}
+                            data-row={rowIndex}
+                            data-col={visualColIndex}
+                            className={`w-full px-3 py-2 border-0 text-black text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                              isRowEmpty ? 'bg-white' : 'bg-transparent'
+                            }`}
+                            placeholder="0"
+                          />
+                        </td>
+                      );
+                    })}
                   </tr>
                 );
               })}

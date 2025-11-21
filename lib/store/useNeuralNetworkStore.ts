@@ -15,7 +15,7 @@ function calculateIndices(
 ): { train: number[]; validation: number[]; test: number[] } {
   // Create array of all indices
   let allIndices = Array.from({ length: totalSamples }, (_, i) => i);
-  
+
   // Shuffle if not top to bottom
   if (!topToBottom) {
     // Fisher-Yates shuffle
@@ -24,11 +24,11 @@ function calculateIndices(
       [allIndices[i], allIndices[j]] = [allIndices[j], allIndices[i]];
     }
   }
-  
+
   // Calculate split indices
   const trainEnd = Math.floor((split.train / 100) * totalSamples);
   const validationEnd = trainEnd + Math.floor((split.validation / 100) * totalSamples);
-  
+
   return {
     train: allIndices.slice(0, trainEnd),
     validation: allIndices.slice(trainEnd, validationEnd),
@@ -37,19 +37,30 @@ function calculateIndices(
 }
 
 export type ActivationFunction = 'relu' | 'sigmoid' | 'linear' | 'binaryStep' | 'tanh' | 'softmax' | 'leakyRelu';
-export type NeuronType = 'input' | 'hidden' | 'output';
+export type NeuronType = 'input' | 'hidden' | 'output' | 'recurrent' | 'flatten';
 
 export interface NeuronData {
   id: string;
   type: NeuronType;
   activation: ActivationFunction;
-  weights: Record<string, number>; // Weight map: source neuron ID -> weight value
+  weights: Record<string, number | number[]>; // Weight map: source neuron ID -> weight value or array of weights
   bias: number;
   inputCount: number; // Number of incoming connections
   frozen: {
     bias: boolean;
     weights: boolean;
+    recurrentWeights?: boolean;
   };
+  // Specific to Recurrent Neurons
+  // Specific to data handling
+  dataMode?: 'single' | 'sequence'; // @deprecated - use inputType and isSequence instead? Keeping for compat for now
+  inputType?: 'scalar' | 'vector';
+  featureCount?: number; // Dimensions for vector input
+  isSequence?: boolean;
+  sequenceLength?: number;
+  returnSequences?: boolean; // Specific to Recurrent Neurons: return full sequence or just last state
+  // Output distribution mode (specifically for Flatten/Vector nodes)
+  outputMode?: 'broadcast' | 'distribute';
 }
 
 export interface TrainingLog {
@@ -63,16 +74,16 @@ interface NeuralNetworkStore {
   // Network architecture
   nodes: Node[];
   edges: Edge[];
-  
+
   // Selected neuron for editing
   selectedNeuronId: string | null;
-  
+
   // Hovered neuron (for visual highlighting without selection)
   hoveredNeuronId: string | null;
-  
+
   // Neuron data (weights, biases, etc.)
   neuronData: Record<string, NeuronData>;
-  
+
   // TensorFlow.js model
   model: tf.Sequential | null;
 
@@ -85,7 +96,7 @@ interface NeuralNetworkStore {
     weights: number[][];
     biases: number[];
   }> | null;
-  
+
   // Training state
   isTraining: boolean;
   shouldStopTraining: boolean;
@@ -93,10 +104,10 @@ interface NeuralNetworkStore {
   currentEpoch: number;
   currentLoss: number;
   trainingProgress: number; // 0-100
-  
+
   // Dataset
   csvData: string;
-  parsedDataset: { inputs: number[][]; outputs: number[][] } | null;
+  parsedDataset: { inputs: (number | number[])[][]; outputs: (number | number[])[][] } | null;
   datasetSplit: {
     train: number;
     validation: number;
@@ -109,7 +120,7 @@ interface NeuralNetworkStore {
   } | null;
   topToBottom: boolean;
   useDatasetSplit: boolean;
-  
+
   // Training configuration
   trainingConfig: {
     epochs: number;
@@ -118,10 +129,10 @@ interface NeuralNetworkStore {
     lossFunction: LossFunction;
     optimizer: 'sgd' | 'adam';
   };
-  
+
   // UI preferences
   autoscrollLogs: boolean;
-  
+
   // Inference history
   inferenceHistory: Array<{
     id: string;
@@ -142,7 +153,7 @@ interface NeuralNetworkStore {
     individualLosses?: number[];
   })>;
   inferenceLossFunction: 'mse' | 'squaredError' | 'mae';
-  
+
   // Actions
   setNodes: (nodes: Node[]) => void;
   setEdges: (edges: Edge[]) => void;
@@ -155,15 +166,15 @@ interface NeuralNetworkStore {
   freezeNeuronConfig: (neuronId: string, what: 'bias' | 'weights' | 'all') => void;
   setModel: (model: tf.Sequential | null) => void;
   setArchitectureChanged: (changed: boolean) => void;
-      setIsTraining: (isTraining: boolean) => void;
-      setShouldStopTraining: (shouldStop: boolean) => void;
-      addTrainingLog: (log: TrainingLog) => void;
+  setIsTraining: (isTraining: boolean) => void;
+  setShouldStopTraining: (shouldStop: boolean) => void;
+  addTrainingLog: (log: TrainingLog) => void;
   clearTrainingLogs: () => void;
   setCurrentEpoch: (epoch: number) => void;
   setCurrentLoss: (loss: number) => void;
   setTrainingProgress: (progress: number) => void;
   setCsvData: (csv: string) => void;
-  setParsedDataset: (dataset: { inputs: number[][]; outputs: number[][] } | null) => void;
+  setParsedDataset: (dataset: { inputs: (number | number[])[][]; outputs: (number | number[])[][] } | null) => void;
   setDatasetSplit: (split: { train: number; validation: number; test: number }) => void;
   setDatasetIndices: (indices: { train: number[]; validation: number[]; test: number[] } | null) => void;
   setTopToBottom: (topToBottom: boolean) => void;
@@ -222,43 +233,43 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
       autoscrollLogs: true,
       inferenceHistory: [],
       inferenceLossFunction: 'mse',
-      
-  // Actions
-  setNodes: (nodes) => set({ nodes }),
-  setEdges: (edges) => set((state) => {
-    // Update neuron data based on new edges
-    const neuronData = { ...state.neuronData };
-    
-    // Recalculate input counts and weights for all neurons
-    Object.keys(neuronData).forEach(neuronId => {
-      const incomingEdges = edges.filter(e => e.target === neuronId);
-      const inputCount = incomingEdges.length;
-      const currentNeuron = neuronData[neuronId];
-      
-      // Build weight map: preserve existing weights by source ID, initialize new ones
-      const weights: Record<string, number> = {};
-      incomingEdges.forEach(edge => {
-        // If weight exists for this source, preserve it
-        if (currentNeuron.weights && typeof currentNeuron.weights === 'object' && edge.source in currentNeuron.weights) {
-          weights[edge.source] = currentNeuron.weights[edge.source];
-        } else {
-          // Initialize new weight
-          weights[edge.source] = Math.random() * 0.1 - 0.05;
-        }
-      });
-      
-      neuronData[neuronId] = {
-        ...currentNeuron,
-        inputCount,
-        weights,
-        // Ensure frozen object exists
-        frozen: currentNeuron.frozen || { bias: false, weights: false },
-      };
-    });
-    
-    return { edges, neuronData };
-  }),
-      addNode: (node) => set((state) => ({ 
+
+      // Actions
+      setNodes: (nodes) => set({ nodes }),
+      setEdges: (edges) => set((state) => {
+        // Update neuron data based on new edges
+        const neuronData = { ...state.neuronData };
+
+        // Recalculate input counts and weights for all neurons
+        Object.keys(neuronData).forEach(neuronId => {
+          const incomingEdges = edges.filter(e => e.target === neuronId);
+          const inputCount = incomingEdges.length;
+          const currentNeuron = neuronData[neuronId];
+
+          // Build weight map: preserve existing weights by source ID, initialize new ones
+          const weights: Record<string, number | number[]> = {};
+          incomingEdges.forEach(edge => {
+            // If weight exists for this source, preserve it
+            if (currentNeuron.weights && typeof currentNeuron.weights === 'object' && edge.source in currentNeuron.weights) {
+              weights[edge.source] = currentNeuron.weights[edge.source];
+            } else {
+              // Initialize new weight
+              weights[edge.source] = Math.random() * 0.1 - 0.05;
+            }
+          });
+
+          neuronData[neuronId] = {
+            ...currentNeuron,
+            inputCount,
+            weights,
+            // Ensure frozen object exists
+            frozen: currentNeuron.frozen || { bias: false, weights: false },
+          };
+        });
+
+        return { edges, neuronData };
+      }),
+      addNode: (node) => set((state) => ({
         nodes: [...state.nodes, node],
         neuronData: {
           ...state.neuronData,
@@ -266,6 +277,11 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
             id: node.id,
             type: (node.data as any).type || 'hidden',
             activation: 'relu',
+            outputMode: (node.data as any).type === 'flatten' ? 'broadcast' : undefined,
+            inputType: (node.data as any).inputType || ((node.data as any).type === 'input' ? 'scalar' : undefined),
+            featureCount: (node.data as any).featureCount || 1,
+            isSequence: (node.data as any).isSequence || (node.data as any).dataMode === 'sequence' || false,
+            sequenceLength: (node.data as any).sequenceLength || 1,
             weights: {},
             bias: 0,
             inputCount: 0,
@@ -287,7 +303,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         if (neuronData[targetId]) {
           const currentNeuron = neuronData[targetId];
           const newInputCount = newEdges.filter(e => e.target === targetId).length;
-          
+
           // Preserve existing weights, add new one for this edge if it doesn't exist
           const weights = { ...currentNeuron.weights };
           if (!(edge.source in weights)) {
@@ -298,7 +314,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
               weights[edge.source] = 0; // Initialize to 0 if frozen
             }
           }
-          
+
           neuronData[targetId] = {
             ...currentNeuron,
             inputCount: newInputCount,
@@ -310,7 +326,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
           edges: newEdges,
           neuronData,
           model: null, // Invalidate model when structure changes
-        architectureChanged: true, // Mark that architecture has changed
+          architectureChanged: true, // Mark that architecture has changed
           savedModelWeights: null, // Clear saved weights when structure changes
         };
       }),
@@ -328,7 +344,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
       clearNeuronConfig: (neuronId, what) => set((state) => {
         const neuron = state.neuronData[neuronId];
         if (!neuron) return state;
-        
+
         const updates: Partial<NeuronData> = {};
         if (what === 'bias' || what === 'all') {
           updates.bias = 0;
@@ -341,7 +357,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
           });
           updates.weights = clearedWeights;
         }
-        
+
         return {
           neuronData: {
             ...state.neuronData,
@@ -355,9 +371,9 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
       freezeNeuronConfig: (neuronId, what) => set((state) => {
         const neuron = state.neuronData[neuronId];
         if (!neuron) return state;
-        
+
         const frozen = { ...neuron.frozen };
-        
+
         // Handle freeze logic
         if (what === 'all') {
           // Freeze/Unfreeze all: if both are frozen, unfreeze both; otherwise freeze both
@@ -371,7 +387,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
           // Toggle weights
           frozen.weights = !frozen.weights;
         }
-        
+
         return {
           neuronData: {
             ...state.neuronData,
@@ -395,38 +411,72 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
       setTrainingProgress: (progress) => set({ trainingProgress: Math.max(0, Math.min(100, progress)) }),
       setCsvData: (csv) => set((state) => {
         // Automatically parse CSV when setting it
-        let parsedDataset: { inputs: number[][]; outputs: number[][] } | null = null;
-        
+        let parsedDataset: { inputs: (number | number[])[][]; outputs: (number | number[])[][] } | null = null;
+
         if (csv.trim()) {
           try {
             const lines = csv.trim().split('\n').filter(line => line.trim());
-            const parsed: { inputs: number[][]; outputs: number[][] } = {
+            const parsed: { inputs: (number | number[])[][]; outputs: (number | number[])[][] } = {
               inputs: [],
               outputs: [],
             };
-            
+
             // Get input and output node counts
             const inputNodes = state.nodes.filter(n => (n.data as any).type === 'input');
             const outputNodes = state.nodes.filter(n => (n.data as any).type === 'output');
             const expectedLength = inputNodes.length + outputNodes.length;
-            
+
             // Only parse if we have a valid network structure
             if (inputNodes.length > 0 && outputNodes.length > 0) {
               for (const line of lines) {
-                const values = line.split(',').map(v => parseFloat(v.trim()));
-                
-                if (values.some(v => isNaN(v))) {
-                  continue; // Skip invalid rows
+                // Parse CSV line, handling both numbers and array strings like "[1, 2, 3]"
+                const values: (number | number[])[] = [];
+                let current = '';
+                let inArray = false;
+
+                for (let i = 0; i < line.length; i++) {
+                  const char = line[i];
+                  if (char === '[') {
+                    inArray = true;
+                    current += char;
+                  } else if (char === ']') {
+                    inArray = false;
+                    current += char;
+                  } else if (char === ',' && !inArray) {
+                    // Split on comma only if not inside an array
+                    if (current.trim().startsWith('[')) {
+                      try {
+                        values.push(JSON.parse(current.trim()));
+                      } catch (e) {
+                        values.push(0); // Fallback
+                      }
+                    } else {
+                      values.push(parseFloat(current.trim()));
+                    }
+                    current = '';
+                  } else {
+                    current += char;
+                  }
                 }
-                
+                // Push the last value
+                if (current.trim().startsWith('[')) {
+                  try {
+                    values.push(JSON.parse(current.trim()));
+                  } catch (e) {
+                    values.push(0); // Fallback
+                  }
+                } else {
+                  values.push(parseFloat(current.trim()));
+                }
+
                 if (values.length !== expectedLength) {
                   continue; // Skip rows that don't match expected format
                 }
-                
+
                 parsed.inputs.push(values.slice(0, inputNodes.length));
                 parsed.outputs.push(values.slice(inputNodes.length));
               }
-              
+
               if (parsed.inputs.length > 0) {
                 parsedDataset = parsed;
               }
@@ -435,7 +485,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
             parsedDataset = null;
           }
         }
-        
+
         return { csvData: csv, parsedDataset };
       }),
       setParsedDataset: (dataset) => set({ parsedDataset: dataset }),
@@ -519,10 +569,10 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
           edges: [],
           selectedNeuronId: null,
           neuronData: {},
-              model: null,
-              isTraining: false,
-              shouldStopTraining: false,
-              trainingLogs: [],
+          model: null,
+          isTraining: false,
+          shouldStopTraining: false,
+          trainingLogs: [],
           currentEpoch: 0,
           currentLoss: 0,
           csvData: '',
@@ -561,17 +611,60 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         const neuronData = { ...state.neuronData };
         // Reset all weights and biases to 0
         Object.keys(neuronData).forEach(neuronId => {
+          const neuron = neuronData[neuronId];
           const clearedWeights: Record<string, number> = {};
-          Object.keys(neuronData[neuronId].weights).forEach(sourceId => {
-            clearedWeights[sourceId] = 0;
-          });
+
+          // Reset weights if not frozen
+          if (!neuron.frozen?.weights) {
+            Object.keys(neuron.weights).forEach(sourceId => {
+              clearedWeights[sourceId] = 0;
+            });
+          } else {
+            // Keep existing if frozen
+            Object.keys(neuron.weights).forEach(sourceId => {
+              const val = neuron.weights[sourceId];
+              clearedWeights[sourceId] = Array.isArray(val) ? val[0] : val;
+            });
+          }
+
+          // Reset bias if not frozen
+          const newBias = neuron.frozen?.bias ? neuron.bias : 0;
+
+          // Reset recurrent weights if not frozen (handle separately if needed, or part of weights)
+          // In our store, recurrent weight is just a key in `weights`.
+          // But `frozen.recurrentWeights` exists.
+          // We need to check that specific key.
+          if (neuron.type === 'recurrent' && neuron.frozen?.recurrentWeights) {
+            // Ensure self-weight is preserved
+            if (clearedWeights[neuronId] === undefined && neuron.weights[neuronId] !== undefined) {
+              const val = neuron.weights[neuronId];
+              clearedWeights[neuronId] = Array.isArray(val) ? val[0] : val;
+            }
+          } else if (neuron.type === 'recurrent' && !neuron.frozen?.weights) {
+            // If weights not frozen (general), we zero it out.
+            // If specific recurrent frozen? We need to respect that.
+            // Wait, `frozen.weights` usually implies input weights.
+            // `frozen.recurrentWeights` implies memory.
+            // If `frozen.weights` is false, we cleared everything above.
+            // We need to restore recurrent weight if `frozen.recurrentWeights` is true.
+            if (neuron.frozen?.recurrentWeights) {
+              const val = neuron.weights[neuronId];
+              if (val !== undefined) {
+                clearedWeights[neuronId] = Array.isArray(val) ? val[0] : val;
+              }
+            } else {
+              // Ensure it is 0
+              clearedWeights[neuronId] = 0;
+            }
+          }
+
           neuronData[neuronId] = {
-            ...neuronData[neuronId],
+            ...neuron,
             weights: clearedWeights,
-            bias: 0,
+            bias: newBias,
           };
         });
-        return { neuronData, model: null };
+        return { neuronData, model: null, savedModelWeights: null }; // Also clear saved weights
       }),
       clearDataset: () => set({
         csvData: '',
@@ -638,8 +731,8 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
             const currentBiasShape = layerWeights[1].shape;
 
             if (savedLayerData.weights.length !== currentWeightShape[0] ||
-                savedLayerData.weights[0]?.length !== currentWeightShape[1] ||
-                savedLayerData.biases.length !== currentBiasShape[0]) {
+              savedLayerData.weights[0]?.length !== currentWeightShape[1] ||
+              savedLayerData.biases.length !== currentBiasShape[0]) {
               console.warn(`Weight dimension mismatch at layer ${i}`);
               return false;
             }

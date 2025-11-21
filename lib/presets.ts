@@ -1091,5 +1091,111 @@ export const presets: Preset[] = [
       return edges;
     })(),
   },
+  {
+    id: 'simple-rnn',
+    name: 'Simple RNN (Sum)',
+    description: 'Simplest RNN example. Sums a sequence of 2 numbers.',
+    category: 'other',
+    trainingConfig: {
+      epochs: 50,
+      learningRate: 0.01,
+      batchSize: 2,
+      lossFunction: 'meanSquaredError',
+      optimizer: 'adam',
+    },
+    dataset: `[0, 0],0
+[0, 1],1
+[1, 0],1
+[1, 1],2
+[1, 2],3
+[2, 1],3
+[2, 2],4
+[2, 3],5
+[3, 2],5
+[3, 3],6
+[3, 4],7
+[4, 3],7
+[4, 4],8
+[4, 5],9
+[5, 4],9
+[5, 5],10
+[5, 6],11
+[6, 5],11
+[6, 6],12
+[6, 7],13
+[7, 6],13
+[7, 7],14
+[8, 7],15
+[8, 8],16
+[8, 9],17
+[9, 8],17
+[9, 9],18
+[9, 10],19
+[10, 9],19
+[10, 10],20
+[10, 11],21
+[11, 10],21
+[11, 11],22
+[11, 12],23
+[12, 11],23
+[12, 12],24
+[12, 13],25
+[13, 12],25
+[13, 13],26
+[13, 14],27
+[14, 13],27
+[14, 14],28
+[14, 15],29
+[15, 14],29
+[15, 15],30
+[15, 16],31`,
+    nodes: [
+      {
+        id: 'input-seq-2',
+        type: 'neuron',
+        position: { x: 100, y: 200 },
+        data: {
+          type: 'input',
+          label: 'Input Sequence',
+          dataMode: 'sequence',
+          isSequence: true,
+          sequenceLength: 2
+        },
+      },
+      {
+        id: 'rnn-node',
+        type: 'neuron',
+        position: { x: 350, y: 200 },
+        data: {
+          type: 'recurrent',
+          label: 'RNN',
+          activation: 'linear',
+          returnSequences: false
+        },
+      },
+      {
+        id: 'output-sum',
+        type: 'neuron',
+        position: { x: 600, y: 200 },
+        data: {
+          type: 'output',
+          label: 'Sum',
+          activation: 'linear'
+        },
+      },
+    ],
+    edges: [
+      {
+        id: 'e-seq-rnn',
+        source: 'input-seq-2',
+        target: 'rnn-node',
+      },
+      {
+        id: 'e-rnn-out',
+        source: 'rnn-node',
+        target: 'output-sum',
+      },
+    ],
+  },
 ];
 

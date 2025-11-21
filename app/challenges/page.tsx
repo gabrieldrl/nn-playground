@@ -76,6 +76,22 @@ export default function ChallengesPage() {
       },
       objectives: [] as string[],
       successCriteria: 'Achieve a test loss below 0.1 to predict x values between the stated relationship above.'
+    },
+    {
+      id: 'sequence-memory',
+      title: 'Sequence Memory (RNN)',
+      description: 'Build a recurrent neural network that can remember the first number in a sequence and output it at the end.',
+      equationRelationship: 'y = x[0]',
+      datasetRequirements: {
+        inputDataRange: 'Sequence of length 3, e.g., [1, 0, 0]',
+        testingDataRange: 'Various sequences'
+      },
+      objectives: [
+        'Use a Recurrent neuron to process the sequence.',
+        'Use a Flatten neuron (or proper architecture) to connect RNN to output.',
+        'Train the network to output the first element of the input sequence.'
+      ] as string[],
+      successCriteria: 'Achieve a test loss below 0.01.'
     }
   ];
 
