@@ -21,6 +21,8 @@ import ReactFlow, {
 import { ArrowDown, ArrowUp, MoreHorizontal, RefreshCw, Minimize2 } from 'lucide-react';
 import 'reactflow/dist/style.css';
 import { useNeuralNetworkStore } from '../lib/store/useNeuralNetworkStore';
+import { useNetworkValidation } from '../hooks/useNetworkValidation';
+import ProblemsPanel from './ProblemsPanel';
 
 // Custom neuron node component
 const NeuronNode = ({ data, selected }: { data: any; selected?: boolean }) => {
@@ -33,7 +35,7 @@ const NeuronNode = ({ data, selected }: { data: any; selected?: boolean }) => {
     recurrent: 'border-orange-500',
     flatten: 'border-gray-500',
   };
-  
+
   const getIcon = () => {
     switch (data.type) {
       case 'input':
@@ -50,9 +52,9 @@ const NeuronNode = ({ data, selected }: { data: any; selected?: boolean }) => {
         return <MoreHorizontal className="w-5 h-5 text-black" />;
     }
   };
-  
+
   return (
-    <div 
+    <div
       className={`w-16 h-16 bg-white ${typeColors[data.type] || 'border-gray-500'} ${selected ? 'ring-2 ring-blue-400 ring-offset-2' : ''} ${hovered && !selected ? 'ring-2 ring-black ring-offset-2' : ''} flex items-center justify-center relative`}
       style={{ borderWidth: borderWidth }}
     >
@@ -64,9 +66,9 @@ const NeuronNode = ({ data, selected }: { data: any; selected?: boolean }) => {
           className="w-3 h-3 bg-white border-2 border-gray-400"
         />
       )}
-      
+
       {getIcon()}
-      
+
       {/* Output handle (right side) - show for input, hidden, recurrent, and flatten neurons */}
       {(data.type === 'input' || data.type === 'hidden' || data.type === 'recurrent' || data.type === 'flatten') && (
         <Handle
@@ -119,6 +121,9 @@ function NetworkCanvasInner() {
     [storeEdges, setEdges]
   );
 
+  // Enable network validation
+  useNetworkValidation();
+
   const onConnect = useCallback(
     (params: Connection) => {
       if (!params.source || !params.target) return;
@@ -127,7 +132,7 @@ function NetworkCanvasInner() {
         e => e.source === params.source && e.target === params.target
       );
       if (edgeExists) return;
-      
+
       // addEdge from ReactFlow creates a new edge with proper ID
       const newEdges = addEdge(params, storeEdges);
       // Update edges in store (setEdges will also update neuron data)
@@ -168,32 +173,32 @@ function NetworkCanvasInner() {
   const onMouseMove = useCallback((event: React.MouseEvent) => {
     setMousePosition({ x: event.clientX, y: event.clientY });
   }, []);
-  
+
   // Update node selection and hover state
   const selectedNeuronId = useNeuralNetworkStore((state) => state.selectedNeuronId);
   const hoveredNeuronId = useNeuralNetworkStore((state) => state.hoveredNeuronId);
-  
+
   // Calculate bias values for visual styling
   const nodesWithBiasStyling = React.useMemo(() => {
     // Get all bias values (absolute) for scaling
     const biasValues = Object.values(neuronData)
       .map(n => Math.abs(n.bias))
       .filter(b => b > 0);
-    
+
     const maxBias = biasValues.length > 0 ? Math.max(...biasValues) : 1;
     const referenceBias = Math.max(maxBias, 1); // Minimum 1 to avoid division by zero
-    
+
     return storeNodes.map(node => {
       const neuron = neuronData[node.id];
       const bias = neuron ? Math.abs(neuron.bias) : 0;
-      
+
       // Scale border width from 2px (base) to 4px (100% more = 2px * 2)
       let borderWidth = 2; // Base thickness
       if (bias > 0) {
         const normalized = Math.min(bias / referenceBias, 1); // Cap at 1
         borderWidth = 2 + (normalized * 2); // Scale from 2px to 4px
       }
-      
+
       return {
         ...node,
         selected: node.id === selectedNeuronId,
@@ -210,26 +215,26 @@ function NetworkCanvasInner() {
   const edgesWithWeights = React.useMemo(() => {
     // First, get weight value for each edge
     const edgeWeights: Map<string, number> = new Map();
-    
-      storeEdges.forEach(edge => {
-        const targetNeuron = neuronData[edge.target];
-        if (!targetNeuron || !targetNeuron.weights || typeof targetNeuron.weights !== 'object') {
-          edgeWeights.set(edge.id, 0);
-          return;
-        }
 
-        // Look up weight by source neuron ID
-        const weight = targetNeuron.weights[edge.source];
-        if (weight !== undefined) {
-          edgeWeights.set(edge.id, Math.abs(Array.isArray(weight) ? weight[0] : weight)); // Use absolute value for thickness
-        } else {
-          edgeWeights.set(edge.id, 0);
-        }
-      });
+    storeEdges.forEach(edge => {
+      const targetNeuron = neuronData[edge.target];
+      if (!targetNeuron || !targetNeuron.weights || typeof targetNeuron.weights !== 'object') {
+        edgeWeights.set(edge.id, 0);
+        return;
+      }
+
+      // Look up weight by source neuron ID
+      const weight = targetNeuron.weights[edge.source];
+      if (weight !== undefined) {
+        edgeWeights.set(edge.id, Math.abs(Array.isArray(weight) ? weight[0] : weight)); // Use absolute value for thickness
+      } else {
+        edgeWeights.set(edge.id, 0);
+      }
+    });
 
     // Normalize weights: find min and max, then scale to 1-5px stroke width
     const weightValues = Array.from(edgeWeights.values()).filter(w => w > 0);
-    
+
     if (weightValues.length === 0) {
       // No weights, return edges with default styling
       return storeEdges.map(edge => ({
@@ -242,7 +247,7 @@ function NetworkCanvasInner() {
     }
 
     const maxWeight = Math.max(...weightValues);
-    
+
     // Use absolute scaling: map weight magnitude to stroke width
     // We'll use a reference point (maxWeight) and scale proportionally
     // This ensures weights are visually proportional to their actual values
@@ -251,7 +256,7 @@ function NetworkCanvasInner() {
     // Create edges with styled stroke width
     return storeEdges.map(edge => {
       const weight = edgeWeights.get(edge.id) || 0;
-      
+
       // Scale based on absolute weight value relative to the maximum
       // This gives proportional thickness: larger weights = thicker lines
       let strokeWidth = 1;
@@ -364,25 +369,25 @@ function NetworkCanvasInner() {
         </div>
       </div>
       <div className="flex-1 relative" onMouseMove={onMouseMove}>
-      <ReactFlow
-        nodes={nodesWithBiasStyling}
-        edges={edgesWithWeights}
-        onNodesChange={handleNodesChange}
-        onEdgesChange={handleEdgesChange}
-        onConnect={onConnect}
-        onNodeClick={onNodeClick}
-        onNodeMouseEnter={onNodeMouseEnter}
-        onNodeMouseLeave={onNodeMouseLeave}
-        onEdgeMouseEnter={onEdgeMouseEnter}
-        onEdgeMouseLeave={onEdgeMouseLeave}
-        nodeTypes={nodeTypes}
-        fitView
-      >
+        <ReactFlow
+          nodes={nodesWithBiasStyling}
+          edges={edgesWithWeights}
+          onNodesChange={handleNodesChange}
+          onEdgesChange={handleEdgesChange}
+          onConnect={onConnect}
+          onNodeClick={onNodeClick}
+          onNodeMouseEnter={onNodeMouseEnter}
+          onNodeMouseLeave={onNodeMouseLeave}
+          onEdgeMouseEnter={onEdgeMouseEnter}
+          onEdgeMouseLeave={onEdgeMouseLeave}
+          nodeTypes={nodeTypes}
+          fitView
+        >
           <Background />
           <Controls />
           <MiniMap />
         </ReactFlow>
-        
+
         {/* Node Tooltip */}
         {hoveredNodeId && (() => {
           const node = storeNodes.find(n => n.id === hoveredNodeId);
@@ -390,10 +395,10 @@ function NetworkCanvasInner() {
           const neuronType = (node.data as any)?.type || 'unknown';
           const neuron = neuronData[hoveredNodeId];
           const bias = neuron?.bias ?? 0;
-          
+
           // Only show bias for non-input neurons
           const showBias = neuronType !== 'input';
-          
+
           return (
             <div
               className="fixed bg-white border border-black shadow-lg px-3 py-2 text-sm text-black z-50 pointer-events-none"
@@ -412,27 +417,27 @@ function NetworkCanvasInner() {
             </div>
           );
         })()}
-        
+
         {/* Edge Tooltip */}
         {hoveredEdgeId && (() => {
           const edge = storeEdges.find(e => e.id === hoveredEdgeId);
           if (!edge) return null;
-          
+
           const sourceNode = storeNodes.find(n => n.id === edge.source);
           const targetNode = storeNodes.find(n => n.id === edge.target);
           const targetNeuron = neuronData[edge.target];
-          
+
           if (!sourceNode || !targetNode) return null;
-          
+
           const sourceType = (sourceNode.data as any)?.type || 'unknown';
           const targetType = (targetNode.data as any)?.type || 'unknown';
-          
+
           // Get weight value
           const rawWeight = targetNeuron?.weights && typeof targetNeuron.weights === 'object'
             ? targetNeuron.weights[edge.source] ?? 0
             : 0;
           const weight = Array.isArray(rawWeight) ? rawWeight[0] : rawWeight;
-          
+
           const getTypeIcon = (type: string) => {
             switch (type) {
               case 'input':
@@ -445,7 +450,7 @@ function NetworkCanvasInner() {
                 return <MoreHorizontal className="w-3 h-3 text-black" />;
             }
           };
-          
+
           return (
             <div
               className="fixed bg-white border border-black shadow-lg px-3 py-2 text-sm text-black z-50 pointer-events-none"
@@ -471,6 +476,7 @@ function NetworkCanvasInner() {
             </div>
           );
         })()}
+        <ProblemsPanel />
       </div>
     </div>
   );

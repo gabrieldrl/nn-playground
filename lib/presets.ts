@@ -196,108 +196,108 @@ export const presets: Preset[] = [
       },
     ],
   },
-  {
-    id: 'xor-problem',
-    name: 'XOR Problem',
-    description: 'Classic XOR problem requiring a hidden layer. Two inputs, one hidden neuron, one output.',
-    category: 'classification',
-    neuronActivations: {
-      'output-s9t0': 'sigmoid', // Output neuron should use sigmoid for classification
-    },
-    trainingConfig: {
-      epochs: 200,
-      learningRate: 0.5,
-      batchSize: 2,
-      lossFunction: 'binaryCrossentropy',
-      optimizer: 'sgd',
-    },
-    dataset: `0,0,0
-0,1,1
-1,0,1
-1,1,0
-0.5,0.5,0
-0.2,0.8,1
-0.8,0.2,1
-0.3,0.3,0
-0.7,0.7,0
-0.1,0.9,1
-0.9,0.1,1
-0.4,0.6,1
-0.6,0.4,1
-0.25,0.75,1
-0.75,0.25,1
-0.15,0.85,1
-0.85,0.15,1
-0.35,0.65,1
-0.65,0.35,1
-0.05,0.95,1
-0.95,0.05,1
-0.45,0.55,1
-0.55,0.45,1
-0.12,0.88,1
-0.88,0.12,1
-0.22,0.78,1
-0.78,0.22,1
-0.32,0.68,1
-0.68,0.32,1
-0.42,0.58,1
-0.58,0.42,1`,
-    nodes: [
-      {
-        id: 'input-m3n4',
-        type: 'neuron',
-        position: { x: 100, y: 150 },
-        data: {
-          type: 'input',
-          label: 'Input A',
-        },
-      },
-      {
-        id: 'input-o5p6',
-        type: 'neuron',
-        position: { x: 100, y: 250 },
-        data: {
-          type: 'input',
-          label: 'Input B',
-        },
-      },
-      {
-        id: 'hidden-q7r8',
-        type: 'neuron',
-        position: { x: 300, y: 200 },
-        data: {
-          type: 'hidden',
-          label: 'Hidden',
-        },
-      },
-      {
-        id: 'output-s9t0',
-        type: 'neuron',
-        position: { x: 500, y: 200 },
-        data: {
-          type: 'output',
-          label: 'Output',
-        },
-      },
-    ],
-    edges: [
-      {
-        id: 'e5',
-        source: 'input-m3n4',
-        target: 'hidden-q7r8',
-      },
-      {
-        id: 'e6',
-        source: 'input-o5p6',
-        target: 'hidden-q7r8',
-      },
-      {
-        id: 'e7',
-        source: 'hidden-q7r8',
-        target: 'output-s9t0',
-      },
-    ],
-  },
+  //   {
+  //     id: 'xor-problem',
+  //     name: 'XOR Problem',
+  //     description: 'Classic XOR problem requiring a hidden layer. Two inputs, one hidden neuron, one output.',
+  //     category: 'classification',
+  //     neuronActivations: {
+  //       'output-s9t0': 'sigmoid', // Output neuron should use sigmoid for classification
+  //     },
+  //     trainingConfig: {
+  //       epochs: 200,
+  //       learningRate: 0.5,
+  //       batchSize: 2,
+  //       lossFunction: 'binaryCrossentropy',
+  //       optimizer: 'sgd',
+  //     },
+  //     dataset: `0,0,0
+  // 0,1,1
+  // 1,0,1
+  // 1,1,0
+  // 0.5,0.5,0
+  // 0.2,0.8,1
+  // 0.8,0.2,1
+  // 0.3,0.3,0
+  // 0.7,0.7,0
+  // 0.1,0.9,1
+  // 0.9,0.1,1
+  // 0.4,0.6,1
+  // 0.6,0.4,1
+  // 0.25,0.75,1
+  // 0.75,0.25,1
+  // 0.15,0.85,1
+  // 0.85,0.15,1
+  // 0.35,0.65,1
+  // 0.65,0.35,1
+  // 0.05,0.95,1
+  // 0.95,0.05,1
+  // 0.45,0.55,1
+  // 0.55,0.45,1
+  // 0.12,0.88,1
+  // 0.88,0.12,1
+  // 0.22,0.78,1
+  // 0.78,0.22,1
+  // 0.32,0.68,1
+  // 0.68,0.32,1
+  // 0.42,0.58,1
+  // 0.58,0.42,1`,
+  //     nodes: [
+  //       {
+  //         id: 'input-m3n4',
+  //         type: 'neuron',
+  //         position: { x: 100, y: 150 },
+  //         data: {
+  //           type: 'input',
+  //           label: 'Input A',
+  //         },
+  //       },
+  //       {
+  //         id: 'input-o5p6',
+  //         type: 'neuron',
+  //         position: { x: 100, y: 250 },
+  //         data: {
+  //           type: 'input',
+  //           label: 'Input B',
+  //         },
+  //       },
+  //       {
+  //         id: 'hidden-q7r8',
+  //         type: 'neuron',
+  //         position: { x: 300, y: 200 },
+  //         data: {
+  //           type: 'hidden',
+  //           label: 'Hidden',
+  //         },
+  //       },
+  //       {
+  //         id: 'output-s9t0',
+  //         type: 'neuron',
+  //         position: { x: 500, y: 200 },
+  //         data: {
+  //           type: 'output',
+  //           label: 'Output',
+  //         },
+  //       },
+  //     ],
+  //     edges: [
+  //       {
+  //         id: 'e5',
+  //         source: 'input-m3n4',
+  //         target: 'hidden-q7r8',
+  //       },
+  //       {
+  //         id: 'e6',
+  //         source: 'input-o5p6',
+  //         target: 'hidden-q7r8',
+  //       },
+  //       {
+  //         id: 'e7',
+  //         source: 'hidden-q7r8',
+  //         target: 'output-s9t0',
+  //       },
+  //     ],
+  //   },
   {
     id: 'circle-classification',
     name: 'Circle Classification',
@@ -1055,7 +1055,7 @@ export const presets: Preset[] = [
       const hidden3Ids = ['hidden-p1p2', 'hidden-p3p4', 'hidden-p5p6', 'hidden-p7p8', 'hidden-p9p0', 'hidden-q1q2', 'hidden-q3q4', 'hidden-q5q6', 'hidden-q7q8', 'hidden-q9q0', 'hidden-r1r2', 'hidden-r3r4', 'hidden-r5r6', 'hidden-r7r8', 'hidden-r9r0', 'hidden-s1s2'];
       const hidden4Ids = ['hidden-t1t2', 'hidden-t3t4', 'hidden-t5t6', 'hidden-t7t8', 'hidden-t9t0', 'hidden-u1u2', 'hidden-u3u4', 'hidden-u5u6', 'hidden-u7u8', 'hidden-u9u0', 'hidden-v1v2', 'hidden-v3v4', 'hidden-v5v6', 'hidden-v7v8', 'hidden-v9v0', 'hidden-w1w2'];
       const outputIds = ['output-z1z2', 'output-z3z4', 'output-z5z6', 'output-z7z8'];
-      
+
       let edgeId = 1;
       // Input -> Hidden 1 (fully connected)
       inputIds.forEach(inputId => {
@@ -1087,7 +1087,7 @@ export const presets: Preset[] = [
           edges.push({ id: `e${edgeId++}`, source: h4Id, target: outputId });
         });
       });
-      
+
       return edges;
     })(),
   },

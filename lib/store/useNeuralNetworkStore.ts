@@ -70,10 +70,21 @@ export interface TrainingLog {
   message?: string;
 }
 
+export interface ValidationError {
+  id: string;
+  message: string;
+  type: 'error' | 'warning';
+  sourceId?: string;
+  targetId?: string;
+}
+
 interface NeuralNetworkStore {
   // Network architecture
   nodes: Node[];
   edges: Edge[];
+
+  // Validation state
+  validationErrors: ValidationError[];
 
   // Selected neuron for editing
   selectedNeuronId: string | null;
@@ -193,6 +204,7 @@ interface NeuralNetworkStore {
   loadModelWeights: (model: tf.Sequential) => Promise<boolean>;
   clearSavedModelWeights: () => void;
   clearDataset: () => void;
+  setValidationErrors: (errors: ValidationError[]) => void;
 }
 
 export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
@@ -233,8 +245,10 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
       autoscrollLogs: true,
       inferenceHistory: [],
       inferenceLossFunction: 'mse',
+      validationErrors: [],
 
       // Actions
+      setValidationErrors: (errors) => set({ validationErrors: errors }),
       setNodes: (nodes) => set({ nodes }),
       setEdges: (edges) => set((state) => {
         // Update neuron data based on new edges
@@ -774,6 +788,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         autoscrollLogs: state.autoscrollLogs,
         inferenceHistory: state.inferenceHistory,
         inferenceLossFunction: state.inferenceLossFunction,
+        // Don't persist validation errors - they are re-calculated
       }),
       // Reset training state on load
       onRehydrateStorage: () => (state) => {

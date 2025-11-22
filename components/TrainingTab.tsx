@@ -45,63 +45,63 @@ export default function TrainingTab() {
     architectureChanged,
     setArchitectureChanged,
   } = useNeuralNetworkStore();
-  
+
   const [error, setError] = useState<string | null>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
   const [isTrainingStructureExpanded, setIsTrainingStructureExpanded] = useState(false);
   const [randomizeWeightsBeforeTraining, setRandomizeWeightsBeforeTraining] = useState(false);
-  
+
   // Auto-scroll to bottom when logs update and autoscroll is enabled
   useEffect(() => {
     if (autoscrollLogs && logsEndRef.current) {
       logsEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [trainingLogs, autoscrollLogs]);
-  
+
   const handleEpochsChange = (value: number) => {
     setTrainingConfig({
       ...trainingConfig,
       epochs: Math.max(1, Math.floor(value)),
     });
   };
-  
+
   const handleLearningRateChange = (value: number) => {
     setTrainingConfig({
       ...trainingConfig,
       learningRate: Math.max(0.0001, value),
     });
   };
-  
+
   const handleBatchSizeChange = (value: number) => {
     setTrainingConfig({
       ...trainingConfig,
       batchSize: Math.max(1, Math.floor(value)),
     });
   };
-  
+
   const handleLossFunctionChange = (lossFunction: 'meanSquaredError' | 'meanAbsoluteError' | 'binaryCrossentropy') => {
     setTrainingConfig({
       ...trainingConfig,
       lossFunction,
     });
   };
-  
+
   const handleOptimizerChange = (optimizer: 'sgd' | 'adam') => {
     setTrainingConfig({
       ...trainingConfig,
       optimizer,
     });
   };
-  
+
   const inputNodes = nodes.filter(n => (n.data as any).type === 'input');
   const outputNodes = nodes.filter(n => (n.data as any).type === 'output');
-  
+
   const canTrain = nodes.length > 0 && parsedDataset !== null && !isTraining;
-  
+
   const handleStopTraining = () => {
     setShouldStopTraining(true);
   };
-  
+
   const handleTrain = async (continueTraining = false, forceRandomize = false) => {
     setError(null);
 
@@ -120,32 +120,32 @@ export default function TrainingTab() {
     }
 
     setShouldStopTraining(false); // Reset stop flag when starting new training
-    
+
     // Validate network
-    const networkValidation = validateNetwork(nodes, edges);
+    const networkValidation = validateNetwork(nodes, edges, neuronData);
     if (!networkValidation.valid) {
       setError(networkValidation.error || 'Invalid network structure');
       return;
     }
-    
+
     // Validate dataset
     if (!parsedDataset) {
       setError('Please define a dataset first');
       return;
     }
-    
+
     const datasetValidation = validateDataset(
       parsedDataset.inputs as number[][], // Cast for now, validateDataset needs update but this is just structure check
       parsedDataset.outputs as number[][],
       inputNodes.length,
       outputNodes.length
     );
-    
+
     if (!datasetValidation.valid) {
       setError(datasetValidation.error || 'Invalid dataset');
       return;
     }
-    
+
     try {
       setIsTraining(true);
 
@@ -164,7 +164,7 @@ export default function TrainingTab() {
         setTrainingProgress(0);
         setArchitectureChanged(false); // Clear architecture changed flag when starting training
       }
-      
+
       // Build fresh model from scratch
       // If randomizing, do NOT init from store (let TFJS init randomly)
       const initWeights = !shouldRandomize;
@@ -196,16 +196,16 @@ export default function TrainingTab() {
         // This ensures frozen weights/biases in the model match what's in the store
         await restoreFrozenValues(model);
       }
-      
+
       addTrainingLog({ epoch: 0, loss: 0, message: 'Model built successfully' });
-      
+
       let trainInputs: (number | number[])[][];
       let trainOutputs: (number | number[])[][];
       let validationInputs: (number | number[])[][] = [];
       let validationOutputs: (number | number[])[][] = [];
       let testInputs: (number | number[])[][] = [];
       let testOutputs: (number | number[])[][] = [];
-      
+
       if (useDatasetSplit) {
         // Ensure dataset indices are calculated
         if (!datasetIndices) {
@@ -218,7 +218,7 @@ export default function TrainingTab() {
             return;
           }
         }
-        
+
         // Use current indices (either existing or newly calculated)
         const indices = datasetIndices || useNeuralNetworkStore.getState().datasetIndices;
         if (!indices) {
@@ -226,17 +226,17 @@ export default function TrainingTab() {
           setIsTraining(false);
           return;
         }
-        
+
         // Split dataset into train/validation/test using stored indices
         const split = splitDataset(parsedDataset.inputs, parsedDataset.outputs, indices);
-        
+
         // Validate that we have training data
         if (split.train.inputs.length === 0) {
           setError('Training dataset is empty. Please adjust the dataset split.');
           setIsTraining(false);
           return;
         }
-        
+
         trainInputs = split.train.inputs;
         trainOutputs = split.train.outputs;
         validationInputs = split.validation.inputs;
@@ -254,14 +254,14 @@ export default function TrainingTab() {
         // Use all data for training
         trainInputs = parsedDataset.inputs;
         trainOutputs = parsedDataset.outputs;
-        
+
         addTrainingLog({
           epoch: 0,
           loss: 0,
           message: `Using all ${trainInputs.length} samples for training`
         });
       }
-      
+
       // Train model
       const optimizerValue = trainingConfig.optimizer;
       await trainModel(
@@ -285,7 +285,7 @@ export default function TrainingTab() {
           addTrainingLog({ epoch: currentState.currentEpoch, loss: currentState.currentLoss, message });
         }
       );
-      
+
       // Evaluate on test set if available
       if (testInputs.length > 0) {
         // Construct input tensors for evaluation
@@ -295,23 +295,23 @@ export default function TrainingTab() {
         const numOutputs = model.outputs.length;
 
         for (let col = 0; col < numInputs; col++) {
-            const colData = testInputs.map(row => row[col]);
-            const isSequence = Array.isArray(colData[0]);
-            if (isSequence) {
-                inputTensors.push(tf.tensor(colData as number[][]).expandDims(2));
-            } else {
-                inputTensors.push(tf.tensor2d(colData as number[], [colData.length, 1]));
-            }
+          const colData = testInputs.map(row => row[col]);
+          const isSequence = Array.isArray(colData[0]);
+          if (isSequence) {
+            inputTensors.push(tf.tensor(colData as number[][]).expandDims(2));
+          } else {
+            inputTensors.push(tf.tensor2d(colData as number[], [colData.length, 1]));
+          }
         }
-        
+
         for (let col = 0; col < numOutputs; col++) {
-            const colData = testOutputs.map(row => row[col]);
-            const isSequence = Array.isArray(colData[0]);
-            if (isSequence) {
-                outputTensors.push(tf.tensor(colData as number[][]).expandDims(2));
-            } else {
-                outputTensors.push(tf.tensor2d(colData as number[], [colData.length, 1]));
-            }
+          const colData = testOutputs.map(row => row[col]);
+          const isSequence = Array.isArray(colData[0]);
+          if (isSequence) {
+            outputTensors.push(tf.tensor(colData as number[][]).expandDims(2));
+          } else {
+            outputTensors.push(tf.tensor2d(colData as number[], [colData.length, 1]));
+          }
         }
 
         const testEvaluation = await model.evaluate(
@@ -322,19 +322,19 @@ export default function TrainingTab() {
         const testLossTensor = Array.isArray(testEvaluation) ? testEvaluation[0] : testEvaluation;
         const testLoss = await testLossTensor.array();
         const testLossValue = Array.isArray(testLoss) ? testLoss[0] as number : testLoss as number;
-        
+
         // Clean up
         testLossTensor.dispose();
         inputTensors.forEach(t => t.dispose());
         outputTensors.forEach(t => t.dispose());
-        
-        addTrainingLog({ 
-          epoch: trainingConfig.epochs, 
-          loss: testLossValue, 
-          message: `Test Loss (Eval): ${typeof testLossValue === 'number' ? testLossValue.toFixed(6) : String(testLossValue)}` 
+
+        addTrainingLog({
+          epoch: trainingConfig.epochs,
+          loss: testLossValue,
+          message: `Test Loss (Eval): ${typeof testLossValue === 'number' ? testLossValue.toFixed(6) : String(testLossValue)}`
         });
       }
-      
+
       // Get final loss from store (it's been updated by trainModel after evaluation)
       const finalState = useNeuralNetworkStore.getState();
       const finalEpoch = continueTraining ? finalState.currentEpoch : trainingConfig.epochs;
@@ -360,7 +360,7 @@ export default function TrainingTab() {
     } catch (err: any) {
       setError(err.message || 'Training failed');
       addTrainingLog({ epoch: currentEpoch, loss: currentLoss, message: `Error: ${err.message}` });
-      
+
       // Dispose model on error to ensure clean state
       const errorModel = useNeuralNetworkStore.getState().model;
       if (errorModel) {
@@ -375,7 +375,7 @@ export default function TrainingTab() {
   const handleFlushAndTrain = async () => {
     // Clear saved model weights first
     useNeuralNetworkStore.getState().clearSavedModelWeights();
-    
+
     // Clear all weights and biases in the store to 0 (respecting frozen ones)
     useNeuralNetworkStore.getState().clearWeightsAndBiases();
 
@@ -385,30 +385,30 @@ export default function TrainingTab() {
     // Wait, if we clear to 0, the model won't learn well (symmetry problem).
     // "Flush Model & Train" usually implies "Reset to clean slate and train from scratch".
     // "Train from scratch" usually means random initialization.
-    
+
     // If the user wants to train from 0-initialized weights, they can use "Clear All Config" in the UI.
     // "Flush Model" button context usually means "Forget everything I learned and start over".
     // Starting over means random weights for standard training.
-    
+
     // However, the prompt says: "flsuh model and train (whihc should reset al.l wieght and bias values in the model to zero (respecting frozen ones)".
     // If the user explicitly asked for reset to zero, we should do that.
     // But typically we initialize randomly.
-    
+
     // Let's assume "Flush" means "Reset to Initial State".
     // If "Randomise weights" is checked, initial state is random.
     // If "Randomise weights" is unchecked, initial state is... current store state?
     // If we clear store state to 0, then initial state is 0.
-    
+
     // Let's stick to the user's definition: "reset all weights and biases to 0... and train".
     // But if we train from all 0s, gradients might be zero or symmetric.
     // Maybe they mean "Reset to Random"?
     // "randomise weights before training... does not fix this".
     // "flush model... should reset... to zero".
-    
+
     // Let's implement the reset to 0 as requested for "Flush".
     // But we must ensure `forceRandomize` is FALSE in handleTrain, 
     // otherwise it will overwrite our 0s with randoms.
-    
+
     await handleTrain(false, false);
   };
 
@@ -422,7 +422,7 @@ export default function TrainingTab() {
           </div>
         )}
       </div>
-      
+
       <div className="grid grid-cols-3 gap-4">
         <div>
           <label className="block text-sm font-medium mb-2 text-black">Epochs</label>
@@ -433,7 +433,7 @@ export default function TrainingTab() {
             step="1"
           />
         </div>
-        
+
         <div>
           <label className="block text-sm font-medium mb-2 text-black">Learning Rate</label>
           <Input
@@ -443,7 +443,7 @@ export default function TrainingTab() {
             step="0.001"
           />
         </div>
-        
+
         <div>
           <label className="block text-sm font-medium mb-2 text-black">Batch Size</label>
           <Input
@@ -454,7 +454,7 @@ export default function TrainingTab() {
           />
         </div>
       </div>
-      
+
       <div>
         <label className="block text-sm font-medium mb-2 text-black">Optimizer</label>
         <DropdownMenu
@@ -492,7 +492,7 @@ export default function TrainingTab() {
           containerClassName="w-full"
         />
       </div>
-      
+
       <div>
         <label className="block text-sm font-medium mb-2 text-black">Loss Function</label>
         <DropdownMenu
@@ -503,9 +503,9 @@ export default function TrainingTab() {
               fullWidth={true}
               icon={
                 trainingConfig.lossFunction === 'meanSquaredError' ? <MSEIcon className="w-8 h-8" /> :
-                trainingConfig.lossFunction === 'meanAbsoluteError' ? <MAEIcon className="w-8 h-8" /> :
-                trainingConfig.lossFunction === 'binaryCrossentropy' ? <BinaryCrossentropyIcon className="w-8 h-8" /> :
-                null
+                  trainingConfig.lossFunction === 'meanAbsoluteError' ? <MAEIcon className="w-8 h-8" /> :
+                    trainingConfig.lossFunction === 'binaryCrossentropy' ? <BinaryCrossentropyIcon className="w-8 h-8" /> :
+                      null
               }
             >
               {trainingConfig.lossFunction === 'meanSquaredError' && 'Mean Squared Error (MSE)'}
@@ -559,27 +559,27 @@ export default function TrainingTab() {
           menuClassName="w-full"
           containerClassName="w-full"
         />
-          </div>
-          
-          {/* Training Visualization */}
-          {parsedDataset && (
-            <div className="border-2 border-gray-500 bg-white">
-              <button
-                onClick={() => setIsTrainingStructureExpanded(!isTrainingStructureExpanded)}
-                className="w-full px-4 py-3 flex items-center justify-between text-sm font-medium text-black hover:bg-gray-50"
-              >
-                <span>Training Structure</span>
-                {isTrainingStructureExpanded ? (
-                  <ChevronUp className="w-4 h-4" />
-                ) : (
-                  <ChevronDown className="w-4 h-4" />
-                )}
-              </button>
-              
-              {isTrainingStructureExpanded && (
-                <div className="px-4 pb-4">
-                  {/* Epoch Visualization */}
-                  <div className="space-y-2">
+      </div>
+
+      {/* Training Visualization */}
+      {parsedDataset && (
+        <div className="border-2 border-gray-500 bg-white">
+          <button
+            onClick={() => setIsTrainingStructureExpanded(!isTrainingStructureExpanded)}
+            className="w-full px-4 py-3 flex items-center justify-between text-sm font-medium text-black hover:bg-gray-50"
+          >
+            <span>Training Structure</span>
+            {isTrainingStructureExpanded ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </button>
+
+          {isTrainingStructureExpanded && (
+            <div className="px-4 pb-4">
+              {/* Epoch Visualization */}
+              <div className="space-y-2">
                 {/* Epoch 1 */}
                 <div className="border-2 border-black p-3">
                   <div className="text-xs font-medium text-black mb-2">Epoch 1</div>
@@ -589,13 +589,13 @@ export default function TrainingTab() {
                       const batchSize = trainingConfig.batchSize;
                       const numBatches = Math.ceil(totalSamples / batchSize);
                       const batches: number[] = [];
-                      
+
                       for (let i = 0; i < numBatches; i++) {
                         const startIdx = i * batchSize;
                         const endIdx = Math.min(startIdx + batchSize, totalSamples);
                         batches.push(endIdx - startIdx);
                       }
-                      
+
                       return batches.map((batchSampleCount, idx) => (
                         <div
                           key={idx}
@@ -609,7 +609,7 @@ export default function TrainingTab() {
                     })()}
                   </div>
                 </div>
-                
+
                 {/* Vertical dots */}
                 {trainingConfig.epochs > 1 && (
                   <div className="flex justify-center py-2">
@@ -620,20 +620,20 @@ export default function TrainingTab() {
                     </div>
                   </div>
                 )}
-                
+
                 {/* Epoch N */}
                 {trainingConfig.epochs > 1 && (
                   <div className="border-2 border-black p-3">
                     <div className="text-xs font-medium text-black">Epoch {trainingConfig.epochs}</div>
                   </div>
                 )}
-                  </div>
-                </div>
-              )}
+              </div>
             </div>
           )}
-          
-          {error && (
+        </div>
+      )}
+
+      {error && (
         <div className="p-3 bg-red-50 border border-red-200 rounded text-sm text-red-800">
           {error}
         </div>
@@ -695,7 +695,7 @@ export default function TrainingTab() {
           </Button>
         )}
       </div>
-      
+
       {isTraining && (
         <div className="space-y-2">
           <div className="text-sm font-medium text-black">
@@ -706,23 +706,23 @@ export default function TrainingTab() {
           </div>
         </div>
       )}
-      
+
       {/* Loss Curve Chart */}
       {trainingLogs.length > 0 && (() => {
         // Calculate improvement for warning messages
         const epochLogs = trainingLogs.filter(log => log.epoch > 0 && log.loss !== undefined);
         let improvement: number | null = null;
         let isOverfitting = false;
-        
+
         if (epochLogs.length >= 2) {
           // Check if validation loss is available
           const hasValidationLoss = epochLogs.some(log => log.valLoss !== undefined);
-          
+
           if (hasValidationLoss) {
             // Use validation loss to detect overfitting
             const firstValLoss = epochLogs.find(log => log.valLoss !== undefined)?.valLoss;
             const lastValLoss = epochLogs.filter(log => log.valLoss !== undefined).pop()?.valLoss;
-            
+
             if (firstValLoss !== undefined && lastValLoss !== undefined && firstValLoss > 0) {
               const valImprovement = ((lastValLoss - firstValLoss) / firstValLoss) * 100;
               // If validation loss increased significantly (more than 10%), it's overfitting
@@ -741,11 +741,11 @@ export default function TrainingTab() {
             }
           }
         }
-        
+
         return (
           <>
             <LossChart logs={trainingLogs} />
-            
+
             {/* Warning Messages */}
             {improvement !== null && !isTraining && (
               <div className="border-2 border-gray-500 p-4 bg-white">
@@ -759,7 +759,7 @@ export default function TrainingTab() {
                   </div>
                 ) : Math.abs(improvement) < 0.1 ? (
                   <div className="text-sm text-red-600 font-medium">
-                    ⚠️ Possible network error. Try chaning the learning rate. 
+                    ⚠️ Possible network error. Try chaning the learning rate.
                   </div>
                 ) : null}
               </div>
@@ -767,7 +767,7 @@ export default function TrainingTab() {
           </>
         );
       })()}
-      
+
       <div>
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-sm font-medium text-black">Training Logs</h3>
