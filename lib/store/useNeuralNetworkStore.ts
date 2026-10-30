@@ -8,6 +8,16 @@ import { LossFunction } from '../tensorflow/trainer';
  * Helper function to calculate dataset indices based on split percentages
  * @param topToBottom - If true, use sequential indices (top to bottom). If false, shuffle indices.
  */
+/**
+ * Starting value for a new connection: Glorot-uniform on the neuron's fan-in (plus its bias).
+ * A tiny range (e.g. +/-0.05) leaves tanh/ReLU units in their flat region, so networks sit on a
+ * loss plateau instead of learning.
+ */
+function initialWeight(fanIn: number): number {
+  const limit = Math.sqrt(6 / (fanIn + 1));
+  return (Math.random() * 2 - 1) * limit;
+}
+
 function calculateIndices(
   totalSamples: number,
   split: { train: number; validation: number; test: number },
@@ -268,7 +278,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
               weights[edge.source] = currentNeuron.weights[edge.source];
             } else {
               // Initialize new weight
-              weights[edge.source] = Math.random() * 0.1 - 0.05;
+              weights[edge.source] = initialWeight(inputCount);
             }
           });
 
@@ -323,7 +333,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
           if (!(edge.source in weights)) {
             // Only add new weight if not frozen, or if frozen but this is a new connection
             if (!currentNeuron.frozen?.weights) {
-              weights[edge.source] = Math.random() * 0.1 - 0.05;
+              weights[edge.source] = initialWeight(newInputCount);
             } else {
               weights[edge.source] = 0; // Initialize to 0 if frozen
             }

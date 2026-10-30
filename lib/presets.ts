@@ -26,9 +26,12 @@ export const presets: Preset[] = [
     name: 'Linear Regression: y = 2x + 1',
     description: 'Learn a simple linear function. Single input neuron, single output neuron.',
     category: 'regression',
+    neuronActivations: {
+      'output-c3d4': 'linear', // Regression output must be unbounded; the default ReLU dies at 0 and can't output negatives
+    },
     trainingConfig: {
-      epochs: 50,
-      learningRate: 0.01,
+      epochs: 150,
+      learningRate: 0.002,
       batchSize: 4,
       lossFunction: 'meanSquaredError',
       optimizer: 'sgd',
@@ -97,6 +100,8 @@ export const presets: Preset[] = [
     description: 'Classify points as above or below a line. Two inputs, one output with sigmoid activation.',
     category: 'classification',
     neuronActivations: {
+      'hidden-i9j0': 'tanh',
+      // Hidden ReLUs die on all-positive inputs; tanh keeps gradients flowing
       'output-k1l2': 'sigmoid', // Output neuron should use sigmoid for classification
     },
     trainingConfig: {
@@ -304,14 +309,19 @@ export const presets: Preset[] = [
     description: 'Classify points as inside or outside a circle. Demonstrates non-linear decision boundaries.',
     category: 'classification',
     neuronActivations: {
+      'hidden-c7c8': 'tanh',
+      'hidden-c9c0': 'tanh',
+      'hidden-d1d2': 'tanh',
+      'hidden-d3d4': 'tanh',
+      // Hidden ReLUs die on all-positive inputs; tanh keeps gradients flowing
       'output-c1c2': 'sigmoid',
     },
     trainingConfig: {
-      epochs: 150,
-      learningRate: 0.05,
+      epochs: 200,
+      learningRate: 0.02,
       batchSize: 8,
       lossFunction: 'binaryCrossentropy',
-      optimizer: 'sgd',
+      optimizer: 'adam',
     },
     dataset: `-2,-2,0
 -2,-1,0
@@ -404,6 +414,24 @@ export const presets: Preset[] = [
         },
       },
       {
+        id: 'hidden-d1d2',
+        type: 'neuron',
+        position: { x: 300, y: 50 },
+        data: {
+          type: 'hidden',
+          label: 'Hidden 3',
+        },
+      },
+      {
+        id: 'hidden-d3d4',
+        type: 'neuron',
+        position: { x: 300, y: 350 },
+        data: {
+          type: 'hidden',
+          label: 'Hidden 4',
+        },
+      },
+      {
         id: 'output-c1c2',
         type: 'neuron',
         position: { x: 500, y: 200 },
@@ -444,6 +472,36 @@ export const presets: Preset[] = [
         source: 'hidden-c9c0',
         target: 'output-c1c2',
       },
+      {
+        id: 'e13a',
+        source: 'input-c3c4',
+        target: 'hidden-d1d2',
+      },
+      {
+        id: 'e13b',
+        source: 'input-c5c6',
+        target: 'hidden-d1d2',
+      },
+      {
+        id: 'e13c',
+        source: 'input-c3c4',
+        target: 'hidden-d3d4',
+      },
+      {
+        id: 'e13d',
+        source: 'input-c5c6',
+        target: 'hidden-d3d4',
+      },
+      {
+        id: 'e13e',
+        source: 'hidden-d1d2',
+        target: 'output-c1c2',
+      },
+      {
+        id: 'e13f',
+        source: 'hidden-d3d4',
+        target: 'output-c1c2',
+      },
     ],
   },
   {
@@ -451,12 +509,20 @@ export const presets: Preset[] = [
     name: 'Polynomial Regression: y = x²',
     description: 'Learn a quadratic function. Demonstrates how networks approximate non-linear functions.',
     category: 'regression',
+    neuronActivations: {
+      'hidden-p3p4': 'leakyRelu',
+      'hidden-p5p6': 'leakyRelu',
+      'hidden-p9q0': 'leakyRelu',
+      'hidden-q1q2': 'leakyRelu',
+      // Piecewise-linear like ReLU but never dies
+      'output-p7p8': 'linear', // Regression output must be unbounded; the default ReLU dies at 0 and can't output negatives
+    },
     trainingConfig: {
-      epochs: 100,
-      learningRate: 0.01,
+      epochs: 300,
+      learningRate: 0.02,
       batchSize: 8,
       lossFunction: 'meanSquaredError',
-      optimizer: 'sgd',
+      optimizer: 'adam',
     },
     dataset: `-5,25
 -4,16
@@ -526,6 +592,24 @@ export const presets: Preset[] = [
         },
       },
       {
+        id: 'hidden-p9q0',
+        type: 'neuron',
+        position: { x: 300, y: 50 },
+        data: {
+          type: 'hidden',
+          label: 'Hidden 3',
+        },
+      },
+      {
+        id: 'hidden-q1q2',
+        type: 'neuron',
+        position: { x: 300, y: 350 },
+        data: {
+          type: 'hidden',
+          label: 'Hidden 4',
+        },
+      },
+      {
         id: 'output-p7p8',
         type: 'neuron',
         position: { x: 500, y: 200 },
@@ -556,6 +640,26 @@ export const presets: Preset[] = [
         source: 'hidden-p5p6',
         target: 'output-p7p8',
       },
+      {
+        id: 'e14a',
+        source: 'input-p1p2',
+        target: 'hidden-p9q0',
+      },
+      {
+        id: 'e14b',
+        source: 'input-p1p2',
+        target: 'hidden-q1q2',
+      },
+      {
+        id: 'e17a',
+        source: 'hidden-p9q0',
+        target: 'output-p7p8',
+      },
+      {
+        id: 'e17b',
+        source: 'hidden-q1q2',
+        target: 'output-p7p8',
+      },
     ],
   },
   {
@@ -563,12 +667,18 @@ export const presets: Preset[] = [
     name: 'Sine Function Approximation',
     description: 'Learn to approximate sin(x). Demonstrates periodic function learning.',
     category: 'regression',
+    neuronActivations: {
+      'hidden-s3s4': 'tanh',
+      'hidden-s5s6': 'tanh',
+      'hidden-s7s8': 'tanh',
+      'output-s9s0': 'linear', // Regression output must be unbounded; the default ReLU dies at 0 and can't output negatives
+    },
     trainingConfig: {
-      epochs: 200,
-      learningRate: 0.01,
+      epochs: 400,
+      learningRate: 0.02,
       batchSize: 8,
       lossFunction: 'meanSquaredError',
-      optimizer: 'sgd',
+      optimizer: 'adam',
     },
     dataset: `0,0
 0.5,0.4794

@@ -38,14 +38,19 @@ export class DenseLayerHandler extends BaseLayerHandler {
     // But it allows maximum flexibility. Let's stick to 1 neuron = 1 dense layer (units=1) for true arbitrary graph support 
     // strictly matching the visual graph, unless we optimize later.
     
+    // tf.layers.dense has no 'leakyRelu' activation string (it throws "Unknown activation"), so Leaky ReLU
+    // is a linear dense followed by a LeakyReLU layer. The weights stay on the dense layer named for the node.
+    const isLeakyRelu = context.nodeData.activation === 'leakyRelu';
+
     const layer = tf.layers.dense({
       units: 1,
-      activation: context.nodeData.activation as any, // Cast to any to avoid type strictness issues with custom types
+      activation: (isLeakyRelu ? 'linear' : context.nodeData.activation) as any, // Cast to any to avoid type strictness issues with custom types
       name: context.nodeId,
       useBias: true
     });
 
-    return layer.apply(inputTensor) as tf.SymbolicTensor;
+    const output = layer.apply(inputTensor) as tf.SymbolicTensor;
+    return isLeakyRelu ? (tf.layers.leakyReLU({ alpha: 0.01 }).apply(output) as tf.SymbolicTensor) : output;
   }
 }
 
