@@ -5,10 +5,6 @@ import * as tf from '@tensorflow/tfjs';
 import { LossFunction } from '../tensorflow/trainer';
 
 /**
- * Helper function to calculate dataset indices based on split percentages
- * @param topToBottom - If true, use sequential indices (top to bottom). If false, shuffle indices.
- */
-/**
  * Starting value for a new connection: Glorot-uniform on the neuron's fan-in (plus its bias).
  * A tiny range (e.g. +/-0.05) leaves tanh/ReLU units in their flat region, so networks sit on a
  * loss plateau instead of learning.
@@ -18,6 +14,10 @@ function initialWeight(fanIn: number): number {
   return (Math.random() * 2 - 1) * limit;
 }
 
+/**
+ * Helper function to calculate dataset indices based on split percentages
+ * @param topToBottom - If true, use sequential indices (top to bottom). If false, shuffle indices.
+ */
 function calculateIndices(
   totalSamples: number,
   split: { train: number; validation: number; test: number },
@@ -243,7 +243,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
         test: 15,
       },
       datasetIndices: null,
-      topToBottom: true,
+      topToBottom: false,
       useDatasetSplit: true,
       trainingConfig: {
         epochs: 50,
@@ -607,7 +607,7 @@ export const useNeuralNetworkStore = create<NeuralNetworkStore>()(
             test: 15,
           },
           datasetIndices: null,
-          topToBottom: true,
+          topToBottom: false,
           useDatasetSplit: true,
           trainingConfig: {
             epochs: 50,
