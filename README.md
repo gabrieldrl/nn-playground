@@ -1,36 +1,11 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ![NN Playground](Marketing/nn-header.jpg)
 
-## Getting Started
+Building a neural network playground - a visual canvas where you can build, train, test and iterate on MLPs with full observability.
 
-First, run the development server:
+ral networks (especially Large Language Models) get bigger and start saturating benchmarks like [ARC-AGI](https://arcprize.org/blog/oai-o3-pub-breakthrough#:~:text=Moreover%2C%20ARC%2DAGI%2D1,that%20highlight%20current%20AI%20limitations.) and [MMLU](https://www.kaggle.com/benchmarks/open-benchmarks/mmlu), the vibe shifts from: *“Wow — this is impressive! ChatGPT is nearly as clever as me!”* to: *“Okay… but what is it actually doing?”*
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+We mostly understand **how** these models run (tokens in → encoding → layers of attention and MLPs → decoding → tokens out). But we still don’t really understand **why** a particular answer appears, or what internal “strategy” the model is using to get there.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+That’s why interpretability research is so interesting right now. Recent work from [Anthropic](https://transformer-circuits.pub/2025/attribution-graphs/biology.html) is beginning to observe the internal state of LLMs — from understanding hidden goals in misaligned models, to [finding Claude 3.5 Haiku has memorised the addition table for single-digit numbers](https://transformer-circuits.pub/2025/attribution-graphs/biology.html#dives-addition), to [controlling and injecting character traits](https://www.anthropic.com/research/persona-vectors) post-training.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+[Read the write-up](https://gdrl.dev/fieldnotes/building-nn-playground) · [Try it](https://nn-playground.gdrl.dev)
