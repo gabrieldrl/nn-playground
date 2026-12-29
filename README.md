@@ -8,4 +8,4 @@ We mostly understand **how** these models run (tokens in → encoding → layers
 
 That’s why interpretability research is so interesting right now. Recent work from [Anthropic](https://transformer-circuits.pub/2025/attribution-graphs/biology.html) is beginning to observe the internal state of LLMs — from understanding hidden goals in misaligned models, to [finding Claude 3.5 Haiku has memorised the addition table for single-digit numbers](https://transformer-circuits.pub/2025/attribution-graphs/biology.html#dives-addition), to [controlling and injecting character traits](https://www.anthropic.com/research/persona-vectors) post-training.
 
-[Read the write-up](https://gdrl.dev/fieldnotes/building-nn-playground) · [Try it](https://nn-playground.gdrl.dev)
+[Project and write-up](https://gdrl.dev/projects/neural-network-playground) · [Live version](https://nn-playground.gdrl.dev)
