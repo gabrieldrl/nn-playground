@@ -2,7 +2,7 @@
 
 Building a neural network playground - a visual canvas where you can build, train, test and iterate on MLPs with full observability.
 
-ral networks (especially Large Language Models) get bigger and start saturating benchmarks like [ARC-AGI](https://arcprize.org/blog/oai-o3-pub-breakthrough#:~:text=Moreover%2C%20ARC%2DAGI%2D1,that%20highlight%20current%20AI%20limitations.) and [MMLU](https://www.kaggle.com/benchmarks/open-benchmarks/mmlu), the vibe shifts from: *“Wow — this is impressive! ChatGPT is nearly as clever as me!”* to: *“Okay… but what is it actually doing?”*
+As neural networks (especially Large Language Models) get bigger and start saturating benchmarks like [ARC-AGI](https://arcprize.org/blog/oai-o3-pub-breakthrough#:~:text=Moreover%2C%20ARC%2DAGI%2D1,that%20highlight%20current%20AI%20limitations.) and [MMLU](https://www.kaggle.com/benchmarks/open-benchmarks/mmlu), the vibe shifts from: *“Wow — this is impressive! ChatGPT is nearly as clever as me!”* to: *“Okay… but what is it actually doing?”*
 
 We mostly understand **how** these models run (tokens in → encoding → layers of attention and MLPs → decoding → tokens out). But we still don’t really understand **why** a particular answer appears, or what internal “strategy” the model is using to get there.
 
